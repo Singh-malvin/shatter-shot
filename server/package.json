@@ -1,0 +1,11 @@
+{
+  "name": "shatter-shot-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Authoritative Colyseus multiplayer server for Shatter Shot (implemented in Phase 6)",
+  "scripts": {
+    "dev": "echo 'Multiplayer server logic will be implemented in Phase 6.'",
+    "start": "echo 'Multiplayer server logic will be implemented in Phase 6.'"
+  }
+}
