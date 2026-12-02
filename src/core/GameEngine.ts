@@ -1,12 +1,11 @@
 /**
- * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Phase 2).
+ * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Phase 3).
  *
  * Orchestrates:
- *  - Warm daytime Village Square greybox (Draco-compressed GLB)
- *  - First-Person Soda Bottle controller + WeaponSystem
- *  - 6 lively practice target bottles across Village Square (fountain, stalls, well, bell tower)
- *  - Crack damage, 5s-delay / 2s-interval crack healing, Havok shatter shards, liquid decals,
- *    wooden spawn-crate drop-in respawns, and procedural glass Web Audio FX
+ *  - Village Square Draco greybox map
+ *  - All 6 distinct playable bottle characters (live switching via menu or keys 1-6)
+ *  - All 6 signature weapons & E special abilities
+ *  - Full 6-bottle practice cast patrolling Village Square so every silhouette is readable at a glance
  */
 
 import {
@@ -22,7 +21,7 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
-import { CHARACTERS, DAMAGE_RULES, DEFAULT_CHARACTER_ID } from '../config/characters';
+import { CHARACTERS, CharacterId, DAMAGE_RULES, DEFAULT_CHARACTER_ID } from '../config/characters';
 import { getNetworkConfig } from '../config/network';
 import { InputManager } from './InputManager';
 import { FirstPersonController } from './FirstPersonController';
@@ -30,6 +29,7 @@ import { WeaponSystem } from './WeaponSystem';
 import { loadArenaMap, LoadedMap } from '../maps/MapLoader';
 import { loadBottleModel } from '../characters/BottleViewModel';
 import { BottleEntity, TargetPatrolConfig } from '../characters/BottleEntity';
+import { AbilitySystem } from '../characters/AbilitySystem';
 import { CrackTextureFactory } from '../effects/CrackTextureFactory';
 import { ShatterSystem } from '../effects/ShatterSystem';
 import { SoundFX } from '../effects/SoundFX';
@@ -45,12 +45,15 @@ export class GameEngine {
   private readonly shatterSystem: ShatterSystem;
   private readonly hud: HudOverlay;
 
+  private shadowGenerator: ShadowGenerator | null = null;
   private loadedMap: LoadedMap | null = null;
   private controller: FirstPersonController | null = null;
   private weapon: WeaponSystem | null = null;
+  private abilities: AbilitySystem | null = null;
   private readonly targets = new Map<string, BottleEntity>();
 
-  // Local player crack/respawn state (exact same rules as BottleEntity)
+  private activeCharId: CharacterId = DEFAULT_CHARACTER_ID;
+  private switchingChar = false;
   private playerCracks = 0;
   private playerAlive = true;
   private playerTimeSinceHit = 0;
@@ -69,7 +72,6 @@ export class GameEngine {
     });
 
     this.scene = new Scene(this.engine);
-    // Warm daytime storybook village sky
     this.scene.clearColor = new Color4(0.54, 0.80, 0.98, 1.0);
     this.scene.ambientColor = new Color3(0.28, 0.27, 0.25);
 
@@ -78,7 +80,7 @@ export class GameEngine {
     this.crackTextures = new CrackTextureFactory(this.scene);
     this.shatterSystem = new ShatterSystem(this.scene);
 
-    const character = CHARACTERS[DEFAULT_CHARACTER_ID];
+    const character = CHARACTERS[this.activeCharId];
     const netConfig = getNetworkConfig();
     this.hud = new HudOverlay(this.uiRoot, character, netConfig.offlineOnly);
 
@@ -86,11 +88,16 @@ export class GameEngine {
       this.sound.unlock();
       this.input.requestPointerLock();
     };
+    this.hud.onSelectCharacter = (id) => {
+      void this.switchCharacter(id);
+    };
     this.input.onPointerLockChange = (locked) => {
       this.hud.setPointerLocked(locked);
     };
     this.input.onAbilityKey = () => {
-      this.hud.showToast(`${character.ability.name} ability arrives in Phase 3!`);
+      if (this.playerAlive && this.controller && this.abilities) {
+        this.abilities.trigger(this.controller.getBasePosition(), this.targets);
+      }
     };
     this.input.onReloadKey = () => {
       this.weapon?.startReload();
@@ -100,12 +107,15 @@ export class GameEngine {
         this.applyPlayerCrack(1, 'Self-Test');
       }
     };
+    this.input.onSelectCharacter = (id) => {
+      void this.switchCharacter(id);
+    };
 
     window.addEventListener('resize', this.handleResize);
   }
 
   public async start(): Promise<void> {
-    // 1. Warm daytime village sunlight + soft sky fill
+    // 1. Warm daytime village sunlight
     const hemi = new HemisphericLight('VillageSkyLight', new Vector3(0.15, 1, 0.1), this.scene);
     hemi.intensity = 0.85;
     hemi.diffuse = new Color3(1.0, 0.98, 0.93);
@@ -116,25 +126,25 @@ export class GameEngine {
     sun.diffuse = new Color3(1.0, 0.94, 0.82);
     sun.intensity = 1.2;
 
-    const shadowGenerator = new ShadowGenerator(1024, sun);
-    shadowGenerator.usePercentageCloserFiltering = true;
+    this.shadowGenerator = new ShadowGenerator(1024, sun);
+    this.shadowGenerator.usePercentageCloserFiltering = true;
 
-    // 2. Initialize Havok WASM Physics using BASE_URL
+    // 2. Initialize Havok WASM Physics
     const havokInstance = await HavokPhysics({
       locateFile: (file: string) => `${import.meta.env.BASE_URL}wasm/${file}`,
     });
     const havokPlugin = new HavokPlugin(true, havokInstance);
     this.scene.enablePhysics(new Vector3(0, -24, 0), havokPlugin);
 
-    // 3. Load Village Square Greybox (Draco GLB) & preload Shattered Soda Bottle template
+    // 3. Load Village Square Greybox (Draco GLB) & Shattered template
     const [map] = await Promise.all([
-      loadArenaMap(this.scene, 'assets/models/maps/village_square_greybox.glb', shadowGenerator),
+      loadArenaMap(this.scene, 'assets/models/maps/village_square_greybox.glb', this.shadowGenerator),
       this.shatterSystem.preloadTemplates(),
     ]);
     this.loadedMap = map;
 
-    // 4. Spawn Player Controller at SPAWN_CRATE_01 (South Village Plaza facing Fountain)
-    const character = CHARACTERS[DEFAULT_CHARACTER_ID];
+    // 4. Spawn Player Controller
+    const character = CHARACTERS[this.activeCharId];
     const primarySpawn = map.spawns[0];
     this.controller = new FirstPersonController(
       this.scene,
@@ -145,10 +155,10 @@ export class GameEngine {
     );
     this.shatterSystem.spawnCrateDropEffect(primarySpawn.position);
 
-    const playerBody = await loadBottleModel(this.scene, character, 'Player_SodaBottle', shadowGenerator);
+    const playerBody = await loadBottleModel(this.scene, character, 'Player_Bottle', this.shadowGenerator);
     this.controller.attachBodyModel(playerBody);
 
-    // 5. Wire First-Person Weapon System
+    // 5. Wire Weapon & Ability Systems
     this.weapon = new WeaponSystem(
       this.scene,
       this.controller.camera,
@@ -157,48 +167,64 @@ export class GameEngine {
       this.sound,
       character
     );
-    this.weapon.onFired = () => {
-      this.controller?.addScreenShake(0.012);
+    this.weapon.onFired = (strength) => {
+      this.controller?.addScreenShake(0.012 * strength);
     };
     this.weapon.onHit = (result) => {
       this.hud.showHitFeedback(result);
-      if (result.shattered) {
-        this.controller?.addScreenShake(0.045);
-      }
+      if (result.shattered) this.controller?.addScreenShake(0.045);
     };
 
-    // 6. Spawn 6 lively Practice Target Bottles across Village Square
-    //    (Note: Blender +Y maps to Babylon -Z, Blender +X maps to Babylon -X via glTF __root__)
-    const targetSpecs: { id: string; name: string; patrol: TargetPatrolConfig }[] = [
+    this.abilities = new AbilitySystem(
+      this.scene,
+      this.controller.camera,
+      this.shatterSystem,
+      this.sound,
+      character
+    );
+    this.abilities.onBoostUpward = (vy) => this.controller?.applyVerticalBoost(vy);
+    this.abilities.onScreenShake = (amt) => this.controller?.addScreenShake(amt);
+    this.abilities.onStatusToast = (msg) => this.hud.showToast(msg);
+    this.abilities.onAbilityHit = (res) => this.hud.showHitFeedback(res);
+
+    // 6. Spawn all 6 distinct Bottle Characters across Village Square so players can
+    //    test fighting every silhouette, crack limit (2/3/4), and height!
+    const targetSpecs: { id: string; charId: CharacterId; name: string; patrol: TargetPatrolConfig }[] = [
       {
-        id: 'target_fountain_s',
-        name: 'Fountain Fizz',
-        patrol: { homePos: new Vector3(0, 0, 5.4), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 2.6, patrolSpeed: 1.1 },
+        id: 'target_milk_fountain',
+        charId: 'milk',
+        name: 'Milk Tank (4 Cracks)',
+        patrol: { homePos: new Vector3(0, 0, 5.4), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 2.5, patrolSpeed: 0.85 },
       },
       {
-        id: 'target_fountain_n',
-        name: 'Plazapop',
-        patrol: { homePos: new Vector3(0, 0, -5.6), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 3.0, patrolSpeed: 1.35, firesBack: true },
+        id: 'target_soda_plaza',
+        charId: 'soda',
+        name: 'Soda Pop (3 Cracks)',
+        patrol: { homePos: new Vector3(0, 0, -5.8), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 3.0, patrolSpeed: 1.3, firesBack: true },
       },
       {
-        id: 'target_stall_w',
-        name: 'Market Pop',
-        patrol: { homePos: new Vector3(7.5, 0, 1.5), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.2, patrolSpeed: 1.2 },
+        id: 'target_hotsauce_stall',
+        charId: 'hot_sauce',
+        name: 'Hot Sauce (3 Cracks)',
+        patrol: { homePos: new Vector3(7.6, 0, 1.5), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.3, patrolSpeed: 1.25 },
       },
       {
-        id: 'target_stall_e',
-        name: 'Well Bubbler',
-        patrol: { homePos: new Vector3(-16.5, 0, -4.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.4, patrolSpeed: 1.0, firesBack: true },
+        id: 'target_message_well',
+        charId: 'message',
+        name: 'Message Scout (3 Cracks)',
+        patrol: { homePos: new Vector3(-16.5, 0, -4.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.5, patrolSpeed: 1.35, firesBack: true },
       },
       {
-        id: 'target_bell_tower',
-        name: 'Bell Sniper',
-        patrol: { homePos: new Vector3(21.6, 4.2, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 1.4, patrolSpeed: 0.9 },
+        id: 'target_wine_tower',
+        charId: 'wine',
+        name: 'Wine Sniper (2 Cracks)',
+        patrol: { homePos: new Vector3(21.6, 4.2, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 1.4, patrolSpeed: 0.85 },
       },
       {
-        id: 'target_balcony',
-        name: 'Balcony Scout',
-        patrol: { homePos: new Vector3(-21.8, 2.6, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 3.4, patrolSpeed: 1.15 },
+        id: 'target_perfume_balcony',
+        charId: 'perfume',
+        name: 'Perfume Dash (2 Cracks)',
+        patrol: { homePos: new Vector3(-21.8, 2.6, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 3.6, patrolSpeed: 1.75 },
       },
     ];
 
@@ -207,16 +233,16 @@ export class GameEngine {
         spec.id,
         spec.name,
         this.scene,
-        character,
+        CHARACTERS[spec.charId],
         this.crackTextures,
         this.shatterSystem,
         spec.patrol,
-        shadowGenerator
+        this.shadowGenerator
       );
       this.targets.set(spec.id, entity);
     }
 
-    // 7. Main 60 FPS Simulation & Render Loop
+    // 7. Main 60 FPS Loop
     this.scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.05);
       this.elapsedSeconds += dt;
@@ -224,7 +250,7 @@ export class GameEngine {
       this.shatterSystem.update(dt);
       this.updatePlayerHealthAndRespawn(dt);
 
-      if (this.controller && this.weapon) {
+      if (this.controller && this.weapon && this.abilities) {
         const telemetry = this.controller.update(dt);
         const ammoState = this.weapon.update(
           dt,
@@ -232,9 +258,11 @@ export class GameEngine {
           this.playerAlive && this.input.isPointerLocked(),
           this.targets
         );
+        const abilityState = this.abilities.update(dt, this.targets);
 
         this.hud.updateTelemetry(this.engine.getFps(), telemetry);
         this.hud.updateAmmo(ammoState);
+        this.hud.updateAbility(abilityState);
 
         for (const target of this.targets.values()) {
           target.update(dt, this.elapsedSeconds, telemetry.position, (from, to, attackerName) => {
@@ -249,9 +277,43 @@ export class GameEngine {
     });
   }
 
-  /** Line-of-sight check when a feisty practice bottle pops a slow warning bubble back at the player. */
+  /** Hot-swap the player's active bottle character cleanly (from menu or keys 1-6). */
+  public async switchCharacter(id: CharacterId): Promise<void> {
+    if (id === this.activeCharId || this.switchingChar) return;
+    this.switchingChar = true;
+    try {
+      this.activeCharId = id;
+      const char = CHARACTERS[id];
+
+      this.playerCracks = 0;
+      this.playerTimeSinceHit = 0;
+      this.playerHealTimer = 0;
+
+      this.controller?.setCharacter(char);
+      this.weapon?.setCharacter(char);
+      this.abilities?.setCharacter(char);
+      this.hud.setCharacter(char);
+      this.hud.showToast(`Switched to ${char.name} — [E] ${char.ability.name}`);
+
+      if (this.controller) {
+        const body = await loadBottleModel(
+          this.scene,
+          char,
+          `Player_Bottle_${char.id}`,
+          this.shadowGenerator ?? undefined
+        );
+        this.controller.attachBodyModel(body);
+      }
+    } finally {
+      this.switchingChar = false;
+    }
+  }
+
   private handleIncomingPracticeShot(from: Vector3, playerEyePos: Vector3, attackerName: string): void {
     if (!this.playerAlive) return;
+    // Perfume's Cloud smoke screen blinds enemy line-of-sight!
+    if (this.abilities?.isLineObscuredByCloud(from, playerEyePos)) return;
+
     const toPlayer = playerEyePos.subtract(from);
     const dist = toPlayer.length();
     if (dist < 0.5) return;
@@ -259,10 +321,9 @@ export class GameEngine {
     const dir = toPlayer.scale(1 / dist);
     const ray = new Ray(from, dir, dist - 0.5);
     const blocked = this.scene.pickWithRay(ray, (m) => Boolean(m.metadata?.isCollider));
-    if (blocked?.hit) return; // Cover works!
+    if (blocked?.hit) return;
 
-    // Visual tracer toward player (45% accuracy so strafing/cover feels fair & playful)
-    const hitPlayer = Math.random() < 0.45;
+    const hitPlayer = Math.random() < 0.42;
     const endPoint = hitPlayer
       ? playerEyePos.clone()
       : playerEyePos.add(new Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 2.2));
@@ -275,7 +336,13 @@ export class GameEngine {
 
   private applyPlayerCrack(amount: number, sourceName: string): void {
     if (!this.playerAlive) return;
-    const char = CHARACTERS[DEFAULT_CHARACTER_ID];
+    // Milk Bottle's Pasteurize shield blocks up to 2 hits!
+    if (this.abilities?.tryBlockIncomingHit()) {
+      this.controller?.addScreenShake(0.025);
+      return;
+    }
+
+    const char = CHARACTERS[this.activeCharId];
     this.playerCracks = Math.min(char.crackLimit, this.playerCracks + amount);
     this.playerTimeSinceHit = 0;
     this.playerHealTimer = 0;
@@ -309,7 +376,6 @@ export class GameEngine {
       return;
     }
 
-    // Exact healing rule: avoid damage for 5s -> heal 1 crack every 2s
     if (this.playerCracks > 0) {
       this.playerTimeSinceHit += dt;
       const isHealing = this.playerTimeSinceHit >= DAMAGE_RULES.healDelaySeconds;
@@ -350,6 +416,7 @@ export class GameEngine {
   public dispose(): void {
     window.removeEventListener('resize', this.handleResize);
     this.controller?.dispose();
+    this.abilities?.dispose();
     this.loadedMap?.dispose();
     for (const t of this.targets.values()) t.dispose();
     this.shatterSystem.dispose();

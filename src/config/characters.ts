@@ -13,8 +13,16 @@ export type CharacterId =
   | 'perfume'
   | 'message';
 
+export type WeaponStyle =
+  | 'auto_bubble'
+  | 'cork_sniper'
+  | 'flame_shotgun'
+  | 'splash_cannon'
+  | 'mist_smg'
+  | 'scroll_pistol';
+
 export interface CharacterAbilityConfig {
-  id: string;
+  id: 'shake_up' | 'uncork' | 'spicy_trail' | 'pasteurize' | 'cloud' | 'radar_note';
   name: string;
   description: string;
   cooldownSeconds: number;
@@ -24,6 +32,8 @@ export interface CharacterConfig {
   id: CharacterId;
   name: string;
   role: string;
+  weaponName: string;
+  weaponStyle: WeaponStyle;
   /** Number of cracks before this bottle shatters (1-4). */
   crackLimit: number;
   /** Base walk speed in meters/second. */
@@ -44,6 +54,14 @@ export interface CharacterConfig {
   reloadTime: number;
   /** Effective range in meters. */
   range: number;
+  /** Pellet count per trigger pull (1 for standard, >1 for shotgun spray). */
+  pelletCount: number;
+  /** Cone spread in radians. */
+  spreadRadians: number;
+  /** Optional area splash radius in meters (Milk Splash Cannon). */
+  splashRadius?: number;
+  /** Optional right-click zoom FOV in radians (Wine Cork Sniper). */
+  zoomFov?: number;
   /** Primary glass tint hex color. */
   glassColor: string;
   /** Inner liquid / splash decal hex color. */
@@ -55,11 +73,22 @@ export interface CharacterConfig {
   ability: CharacterAbilityConfig;
 }
 
+export const CHARACTER_ORDER: CharacterId[] = [
+  'soda',
+  'wine',
+  'hot_sauce',
+  'milk',
+  'perfume',
+  'message',
+];
+
 export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
   soda: {
     id: 'soda',
     name: 'Soda Bottle',
     role: 'Assault',
+    weaponName: 'Fizzy Bubble Rifle',
+    weaponStyle: 'auto_bubble',
     crackLimit: 3,
     moveSpeed: 7.5,
     sprintMultiplier: 1.4,
@@ -69,6 +98,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 28,
     reloadTime: 1.6,
     range: 45,
+    pelletCount: 1,
+    spreadRadians: 0.015,
     glassColor: '#2ec4b6',
     liquidColor: '#ff6b35',
     silhouetteScale: 1.0,
@@ -76,7 +107,7 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     ability: {
       id: 'shake_up',
       name: 'Shake Up',
-      description: 'Carbonation burst that rockets the bottle upward.',
+      description: 'Carbonation burst that rockets your bottle high into the air.',
       cooldownSeconds: 8,
     },
   },
@@ -84,6 +115,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     id: 'wine',
     name: 'Wine Bottle',
     role: 'Sniper',
+    weaponName: 'Cork Sniper',
+    weaponStyle: 'cork_sniper',
     crackLimit: 2,
     moveSpeed: 6.4,
     sprintMultiplier: 1.35,
@@ -93,14 +126,17 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 5,
     reloadTime: 2.2,
     range: 95,
+    pelletCount: 1,
+    spreadRadians: 0.002,
+    zoomFov: 0.52,
     glassColor: '#2d6a4f',
-    liquidColor: '#7b1e3b',
-    silhouetteScale: 0.92,
+    liquidColor: '#8b1e3f',
+    silhouetteScale: 0.96,
     modelPath: 'assets/models/characters/wine_bottle.glb',
     ability: {
       id: 'uncork',
       name: 'Uncork',
-      description: 'Charged cork shot that pierces through cover.',
+      description: 'Charged cork rail shot that pierces straight through walls and cover.',
       cooldownSeconds: 12,
     },
   },
@@ -108,6 +144,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     id: 'hot_sauce',
     name: 'Hot Sauce Bottle',
     role: 'Close Quarters',
+    weaponName: 'Flame Spray',
+    weaponStyle: 'flame_shotgun',
     crackLimit: 3,
     moveSpeed: 7.6,
     sprintMultiplier: 1.4,
@@ -118,14 +156,16 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 6,
     reloadTime: 1.9,
     range: 16,
+    pelletCount: 6,
+    spreadRadians: 0.085,
     glassColor: '#ff4d4d',
-    liquidColor: '#d90429',
+    liquidColor: '#e61919',
     silhouetteScale: 1.0,
     modelPath: 'assets/models/characters/hot_sauce_bottle.glb',
     ability: {
       id: 'spicy_trail',
       name: 'Spicy Trail',
-      description: 'Leaves a burning puddle that adds 1 crack to enemies standing in it.',
+      description: 'Splashes a burning hot-sauce puddle that adds 1 crack to enemies in it.',
       cooldownSeconds: 11,
     },
   },
@@ -133,6 +173,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     id: 'milk',
     name: 'Milk Bottle',
     role: 'Tank',
+    weaponName: 'Heavy Splash Cannon',
+    weaponStyle: 'splash_cannon',
     crackLimit: 4,
     moveSpeed: 6.1,
     sprintMultiplier: 1.3,
@@ -142,14 +184,17 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 4,
     reloadTime: 2.4,
     range: 34,
-    glassColor: '#e9f5ff',
+    pelletCount: 1,
+    spreadRadians: 0.012,
+    splashRadius: 3.4,
+    glassColor: '#dbeeff',
     liquidColor: '#ffffff',
-    silhouetteScale: 1.22,
+    silhouetteScale: 1.12,
     modelPath: 'assets/models/characters/milk_bottle.glb',
     ability: {
       id: 'pasteurize',
       name: 'Pasteurize',
-      description: 'Protective glossy shield that blocks the next 2 hits.',
+      description: 'Protective dairy shield that blocks the next 2 incoming hits.',
       cooldownSeconds: 14,
     },
   },
@@ -157,6 +202,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     id: 'perfume',
     name: 'Perfume Bottle',
     role: 'Skirmisher',
+    weaponName: 'Mist SMG',
+    weaponStyle: 'mist_smg',
     crackLimit: 2,
     moveSpeed: 9.2,
     sprintMultiplier: 1.42,
@@ -166,14 +213,16 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 32,
     reloadTime: 1.3,
     range: 24,
+    pelletCount: 1,
+    spreadRadians: 0.036,
     glassColor: '#f72585',
-    liquidColor: '#ff99c8',
-    silhouetteScale: 0.85,
+    liquidColor: '#ff70b8',
+    silhouetteScale: 0.88,
     modelPath: 'assets/models/characters/perfume_bottle.glb',
     ability: {
       id: 'cloud',
       name: 'Cloud',
-      description: 'Deploys a sparkling mist smoke screen that blinds enemies.',
+      description: 'Deploys a sparkling pink mist smoke screen that blinds enemies.',
       cooldownSeconds: 10,
     },
   },
@@ -181,6 +230,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     id: 'message',
     name: 'Message in a Bottle',
     role: 'Scout / Support',
+    weaponName: 'Message Launcher',
+    weaponStyle: 'scroll_pistol',
     crackLimit: 3,
     moveSpeed: 8.4,
     sprintMultiplier: 1.4,
@@ -190,6 +241,8 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     magazineSize: 12,
     reloadTime: 1.4,
     range: 55,
+    pelletCount: 1,
+    spreadRadians: 0.008,
     glassColor: '#4cc9f0',
     liquidColor: '#f4d35e',
     silhouetteScale: 0.98,
@@ -197,7 +250,7 @@ export const CHARACTERS: Record<CharacterId, CharacterConfig> = {
     ability: {
       id: 'radar_note',
       name: 'Radar Note',
-      description: 'Reveals enemy bottles through walls for 4 seconds.',
+      description: 'Sonar note that reveals all enemy bottles through walls for 4 seconds.',
       cooldownSeconds: 13,
     },
   },

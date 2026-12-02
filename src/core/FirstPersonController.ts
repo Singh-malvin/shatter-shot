@@ -32,7 +32,7 @@ export interface PlayerTelemetry {
 export class FirstPersonController {
   private readonly scene: Scene;
   private readonly input: InputManager;
-  private readonly config: CharacterConfig;
+  private config: CharacterConfig;
 
   public readonly camera: UniversalCamera;
   public readonly viewModel: BottleViewModel;
@@ -43,7 +43,8 @@ export class FirstPersonController {
   // Player physical dimensions (1.7m tall bottle capsule)
   private readonly capsuleRadius = 0.42;
   private readonly capsuleHeight = 1.7;
-  private readonly eyeHeightOffset = 0.52; // from capsule center (0.85 + 0.52 = 1.37m eyes)
+  private readonly eyeHeightOffset = 0.52;
+  private readonly baseFov = 1.15;
 
   // Movement tuning (snappy arcade FPS feel)
   private readonly jumpSpeed = 9.8;
@@ -114,8 +115,22 @@ export class FirstPersonController {
 
   /** Attach the Blender-exported 3D bottle mesh for 3rd-person inspection (`V`). */
   public attachBodyModel(model: BottleModelInstance): void {
+    this.playerBodyModel?.dispose();
     this.playerBodyModel = model;
     this.syncVisibility();
+  }
+
+  public setCharacter(config: CharacterConfig): void {
+    this.config = config;
+    this.viewModel.setCharacter(config);
+  }
+
+  /** Used by Soda Bottle's "Shake Up" carbonation rocket ability! */
+  public applyVerticalBoost(verticalSpeed: number): void {
+    const vel = this.physicsAggregate.body.getLinearVelocity();
+    this.physicsAggregate.body.setLinearVelocity(new Vector3(vel.x, verticalSpeed, vel.z));
+    this.isGrounded = false;
+    this.coyoteTimer = 0;
   }
 
   public addScreenShake(amount: number): void {
@@ -193,10 +208,15 @@ export class FirstPersonController {
       };
     }
 
-    // 1. Mouse look (pointer lock)
+    // 1. Mouse look (pointer lock) + Wine Sniper smooth right-click zoom
+    const isZoomed = Boolean(this.config.zoomFov && this.input.isAiming() && !this.thirdPerson);
+    const targetFov = isZoomed ? this.config.zoomFov! : this.baseFov;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, clampedDt * 14);
+    const sensScale = isZoomed ? 0.48 : 1.0;
+
     const { dx, dy } = this.input.consumeLookDelta();
-    this.yaw += dx * this.mouseSensitivity;
-    this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dy * this.mouseSensitivity));
+    this.yaw += dx * this.mouseSensitivity * sensScale;
+    this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dy * this.mouseSensitivity * sensScale));
 
     // Decay screen shake smoothly
     this.shakeIntensity = Math.max(0, this.shakeIntensity - clampedDt * 0.65);

@@ -1,15 +1,8 @@
 /**
- * Procedural Web Audio API sound effects for Shatter Shot.
- *
- * 100% original synthesized sounds — zero external audio file dependencies,
- * instant latency, and clean cartoon bottle-world feel:
- *  - Fizz bubble shot
- *  - Glass crack clink (body hit)
- *  - High crystalline cap-shot PING!
- *  - Multi-layered glass shatter crash + liquid splosh
- *  - Reload fizz + cap snap
- *  - Wooden crate respawn thump & crack-heal sparkle
+ * Procedural Web Audio API sound effects for Shatter Shot (all 6 weapons + 6 abilities + glass combat).
  */
+
+import { WeaponStyle } from '../config/characters';
 
 export class SoundFX {
   private ctx: AudioContext | null = null;
@@ -27,7 +20,7 @@ export class SoundFX {
     }
     if (!this.noiseBuffer && this.ctx) {
       const sampleRate = this.ctx.sampleRate;
-      const length = Math.floor(sampleRate * 0.6);
+      const length = Math.floor(sampleRate * 0.7);
       const buffer = this.ctx.createBuffer(1, length, sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < length; i++) {
@@ -42,55 +35,201 @@ export class SoundFX {
     this.ensureContext();
   }
 
-  /** Playful fizzy bubble pop shot for the Soda Bottle. */
+  public playWeaponShot(style: WeaponStyle): void {
+    switch (style) {
+      case 'auto_bubble':
+        this.playFizzShot();
+        break;
+      case 'cork_sniper':
+        this.playCorkSniperShot();
+        break;
+      case 'flame_shotgun':
+        this.playFlameSprayShot();
+        break;
+      case 'splash_cannon':
+        this.playSplashCannonShot();
+        break;
+      case 'mist_smg':
+        this.playMistShot();
+        break;
+      case 'scroll_pistol':
+        this.playScrollPistolShot();
+        break;
+    }
+  }
+
   public playFizzShot(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-
-    // Bubbly pitch-up pop
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(220 + Math.random() * 45, now);
     osc.frequency.exponentialRampToValueAtTime(660, now + 0.055);
     osc.frequency.exponentialRampToValueAtTime(160, now + 0.11);
-
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.115);
-
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.12);
-
-    // Short fizzy air burst
-    if (this.noiseBuffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(2400, now);
-      filter.Q.value = 1.6;
-      const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.09, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-      src.connect(filter);
-      filter.connect(nGain);
-      nGain.connect(ctx.destination);
-      src.start(now);
-      src.stop(now + 0.075);
-    }
   }
 
-  /** Crisp glass crack clink on normal body hit. */
-  public playBodyCrack(): void {
+  public playCorkSniperShot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Deep punchy cork POP!
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 0.16);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.21);
+
+    this.playFilteredNoise(1400, 1.2, 0.18, 0.16, 'bandpass');
+  }
+
+  public playFlameSprayShot(): void {
+    this.playFilteredNoise(680, 0.9, 0.25, 0.22, 'bandpass');
+    this.playFilteredNoise(1800, 1.0, 0.14, 0.16, 'highpass');
+  }
+
+  public playSplashCannonShot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.22);
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+    this.playFilteredNoise(540, 1.4, 0.18, 0.2, 'bandpass');
+  }
+
+  public playMistShot(): void {
+    this.playFilteredNoise(3800 + Math.random() * 600, 2.2, 0.1, 0.06, 'bandpass');
+  }
+
+  public playScrollPistolShot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(560, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.08);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playAbility(abilityId: string): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    const freqs = [1480, 2240];
-    freqs.forEach((f, idx) => {
+    if (abilityId === 'shake_up') {
+      // Carbonation rocket launch whoosh!
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.3);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.35);
+      this.playFilteredNoise(2200, 1.0, 0.22, 0.32, 'highpass');
+    } else if (abilityId === 'uncork') {
+      // Supercharged piercing cork cannon POP + resonant ring
+      this.playCorkSniperShot();
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1180, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.32);
+      g.gain.setValueAtTime(0.22, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } else if (abilityId === 'spicy_trail') {
+      this.playFilteredNoise(900, 1.1, 0.24, 0.35, 'bandpass');
+    } else if (abilityId === 'pasteurize') {
+      // Glossy protective shield chord
+      [440, 554, 659].forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now + i * 0.04);
+        g.gain.setValueAtTime(0.14, now + i * 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + i * 0.04);
+        osc.stop(now + 0.44);
+      });
+    } else if (abilityId === 'cloud') {
+      this.playFilteredNoise(3200, 0.8, 0.22, 0.48, 'bandpass');
+    } else if (abilityId === 'radar_note') {
+      // Sonar radar ping!
+      [880, 1320].forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now + i * 0.14);
+        g.gain.setValueAtTime(0.18, now + i * 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.35);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.37);
+      });
+    }
+  }
+
+  public playShieldBlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(720, now);
+    osc.frequency.exponentialRampToValueAtTime(1080, now + 0.15);
+    g.gain.setValueAtTime(0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playBodyCrack(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [1480, 2240].forEach((f, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -105,18 +244,15 @@ export class SoundFX {
     });
   }
 
-  /** Distinct bright metallic-glass PING! for Cap Shots (headshots). */
   public playCapShot(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-
-    const tones = [
+    [
       { freq: 1760, delay: 0, dur: 0.14, vol: 0.18 },
       { freq: 2637, delay: 0.035, dur: 0.22, vol: 0.2 },
       { freq: 3520, delay: 0.055, dur: 0.18, vol: 0.11 },
-    ];
-    for (const t of tones) {
+    ].forEach((t) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -127,50 +263,16 @@ export class SoundFX {
       gain.connect(ctx.destination);
       osc.start(now + t.delay);
       osc.stop(now + t.delay + t.dur + 0.01);
-    }
+    });
   }
 
-  /** Satisfying cartoonish glass shatter crash + cascading glass tinkles + liquid splosh. */
   public playShatter(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    this.playFilteredNoise(1800, 1.0, 0.28, 0.34, 'highpass');
+    this.playFilteredNoise(640, 2.2, 0.2, 0.28, 'bandpass');
 
-    // 1. High-pass glass crunch burst
-    if (this.noiseBuffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(1800, now);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.28, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      src.connect(hp);
-      hp.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(now);
-      src.stop(now + 0.36);
-
-      // 2. Juicy liquid splosh (sweeping bandpass noise)
-      const splosh = ctx.createBufferSource();
-      splosh.buffer = this.noiseBuffer;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(900, now + 0.03);
-      bp.frequency.exponentialRampToValueAtTime(280, now + 0.28);
-      bp.Q.value = 2.4;
-      const sGain = ctx.createGain();
-      sGain.gain.setValueAtTime(0.2, now + 0.03);
-      sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-      splosh.connect(bp);
-      bp.connect(sGain);
-      sGain.connect(ctx.destination);
-      splosh.start(now + 0.03);
-      splosh.stop(now + 0.32);
-    }
-
-    // 3. Cascading tiny glass shard tinkles
     for (let i = 0; i < 6; i++) {
       const delay = 0.02 + i * 0.042 + Math.random() * 0.02;
       const osc = ctx.createOscillator();
@@ -186,28 +288,11 @@ export class SoundFX {
     }
   }
 
-  /** Reload fizz & bottle cap click. */
   public playReload(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-
-    if (this.noiseBuffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'bandpass';
-      hp.frequency.setValueAtTime(3400, now);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-      src.connect(hp);
-      hp.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(now);
-      src.stop(now + 0.28);
-    }
-
+    this.playFilteredNoise(3400, 1.5, 0.09, 0.24, 'bandpass');
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';
@@ -221,7 +306,6 @@ export class SoundFX {
     osc.stop(now + 0.27);
   }
 
-  /** Hollow wooden crate drop thump on respawn. */
   public playCrateDrop(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -239,7 +323,6 @@ export class SoundFX {
     osc.stop(now + 0.17);
   }
 
-  /** Gentle sparkle chime when a crack heals. */
   public playHealTick(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -256,5 +339,31 @@ export class SoundFX {
       osc.start(now + i * 0.06);
       osc.stop(now + i * 0.06 + 0.17);
     });
+  }
+
+  private playFilteredNoise(
+    freq: number,
+    q: number,
+    vol: number,
+    duration: number,
+    type: BiquadFilterType
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + duration + 0.02);
   }
 }

@@ -1,12 +1,14 @@
 /**
- * First-person Weapon System for Shatter Shot.
- *
- * Drives firing cadence, magazine & reload timing, center-screen raycast hit
- * detection (properly occluded by village walls/cover), Cap Shot detection,
- * heavy-weapon close-range checks, muzzle bubble tracers, and audio/HUD callbacks.
+ * Multi-archetype First-Person Weapon System for all 6 bottle characters:
+ *  - Soda Bottle: Rapid-fire fizzy bubbles (1 crack)
+ *  - Wine Bottle: Heavy Cork Sniper (2 cracks, 95m range, right-click zoom)
+ *  - Hot Sauce:   6-pellet Flame Spray (Heavy 2 cracks <= 9m, 1 crack beyond)
+ *  - Milk Bottle: Heavy Splash Cannon (2 cracks direct + 3.4m splash burst)
+ *  - Perfume:     Rapid Mist SMG (11.5/s pink mist)
+ *  - Message:     Accurate Scroll Launcher Pistol (4.5/s, 55m range)
  */
 
-import { Camera, Ray, Scene } from '@babylonjs/core';
+import { Camera, Matrix, Ray, Scene, Vector3 } from '@babylonjs/core';
 import { CharacterConfig } from '../config/characters';
 import { BottleEntity, HitResult } from '../characters/BottleEntity';
 import { BottleViewModel } from '../characters/BottleViewModel';
@@ -18,6 +20,7 @@ export interface AmmoState {
   magazineSize: number;
   reloading: boolean;
   reloadProgress: number;
+  weaponName: string;
 }
 
 export class WeaponSystem {
@@ -34,7 +37,7 @@ export class WeaponSystem {
   private reloadTimer = 0;
 
   public onHit?: (result: HitResult) => void;
-  public onFired?: () => void;
+  public onFired?: (recoilStrength: number) => void;
 
   constructor(
     scene: Scene,
@@ -51,6 +54,12 @@ export class WeaponSystem {
     this.sound = sound;
     this.config = config;
     this.ammo = config.magazineSize;
+  }
+
+  public setCharacter(config: CharacterConfig): void {
+    this.config = config;
+    this.resetMagazine();
+    this.viewModel.setReloadProgress(0);
   }
 
   public startReload(): void {
@@ -73,6 +82,7 @@ export class WeaponSystem {
       magazineSize: this.config.magazineSize,
       reloading: this.reloading,
       reloadProgress: this.reloading ? Math.min(1, this.reloadTimer / this.config.reloadTime) : 0,
+      weaponName: this.config.weaponName,
     };
   }
 
@@ -107,56 +117,101 @@ export class WeaponSystem {
   private fireShot(targets: Map<string, BottleEntity>): void {
     this.ammo--;
     this.fireCooldown = 1 / this.config.fireRate;
-    this.sound.playFizzShot();
-    this.viewModel.kickRecoil();
-    this.onFired?.();
+    this.sound.playWeaponShot(this.config.weaponStyle);
 
-    // Build exact center-screen ray from camera
+    const recoilStrength = this.config.isHeavyWeapon ? 1.7 : 0.9;
+    this.viewModel.kickRecoil(recoilStrength);
+    this.onFired?.(recoilStrength);
+
     const rayOrigin = this.camera.globalPosition.clone();
-    const rayDir = this.camera.getForwardRay(this.config.range).direction.normalize();
-    const ray = new Ray(rayOrigin, rayDir, this.config.range);
-
-    // Pick closest hit across BOTH world colliders (walls/fountain/stalls) AND bottle hitboxes
-    const pick = this.scene.pickWithRay(ray, (mesh) => {
-      if (!mesh.isPickable) return false;
-      return Boolean(mesh.metadata?.isCollider || mesh.metadata?.bottleId);
-    });
-
+    const baseDir = this.camera.getForwardRay(this.config.range).direction.normalize();
     const muzzlePos = this.viewModel.getMuzzleWorldPosition();
-    const hitPoint = pick?.hit && pick.pickedPoint
-      ? pick.pickedPoint.clone()
-      : rayOrigin.add(rayDir.scale(this.config.range));
 
-    this.shatterSystem.spawnBubbleTracer(muzzlePos, hitPoint, this.config.liquidColor);
+    // Track per-bottle best hit across shotgun pellets so a single shotgun blast applies
+    // clean deterministic damage (2 cracks close-range, 1 crack mid-range, +1 cap bonus)
+    const hitTargets = new Map<string, { dist: number; isCap: boolean; dir: Vector3 }>();
+    let splashImpactPoint: Vector3 | null = null;
 
-    if (pick?.hit && pick.pickedMesh?.metadata?.bottleId) {
-      const bottleId = pick.pickedMesh.metadata.bottleId as string;
-      const isCapShot = pick.pickedMesh.metadata.hitbox === 'cap';
-      const target = targets.get(bottleId);
-      if (target) {
-        let baseCracks = this.config.damagePerHit;
-        if (this.config.heavyCloseRangeMeters !== undefined && pick.distance > this.config.heavyCloseRangeMeters) {
-          baseCracks = 1;
-        }
+    const pellets = Math.max(1, this.config.pelletCount);
+    for (let p = 0; p < pellets; p++) {
+      let dir = baseDir.clone();
+      if (this.config.spreadRadians > 0 && (p > 0 || pellets === 1)) {
+        const rx = (Math.random() - 0.5) * 2 * this.config.spreadRadians;
+        const ry = (Math.random() - 0.5) * 2 * this.config.spreadRadians;
+        const rot = Matrix.RotationYawPitchRoll(rx, ry, 0);
+        dir = Vector3.TransformNormal(dir, rot).normalize();
+      }
 
-        const result = target.applyHit(baseCracks, isCapShot, rayDir);
-        if (result) {
-          if (result.shattered) {
-            this.sound.playShatter();
-            if (result.isCapShot) this.sound.playCapShot();
-          } else if (result.isCapShot) {
-            this.sound.playCapShot();
-          } else {
-            this.sound.playBodyCrack();
-          }
-          this.onHit?.(result);
+      const ray = new Ray(rayOrigin, dir, this.config.range);
+      const pick = this.scene.pickWithRay(ray, (mesh) => {
+        if (!mesh.isPickable) return false;
+        return Boolean(mesh.metadata?.isCollider || mesh.metadata?.bottleId);
+      });
+
+      const hitPoint = pick?.hit && pick.pickedPoint
+        ? pick.pickedPoint.clone()
+        : rayOrigin.add(dir.scale(this.config.range));
+
+      this.shatterSystem.spawnBubbleTracer(muzzlePos, hitPoint, this.config.liquidColor);
+
+      if (p === 0 && this.config.splashRadius) {
+        splashImpactPoint = hitPoint;
+      }
+
+      if (pick?.hit && pick.pickedMesh?.metadata?.bottleId) {
+        const bottleId = pick.pickedMesh.metadata.bottleId as string;
+        const isCap = pick.pickedMesh.metadata.hitbox === 'cap';
+        const prev = hitTargets.get(bottleId);
+        if (!prev || isCap) {
+          hitTargets.set(bottleId, { dist: pick.distance, isCap: isCap || Boolean(prev?.isCap), dir });
         }
       }
     }
 
-    // Auto-reload seamlessly when the last fizzy round is spent
+    // Apply direct hit damage
+    for (const [bottleId, info] of hitTargets) {
+      const target = targets.get(bottleId);
+      if (!target) continue;
+
+      let baseCracks = this.config.damagePerHit;
+      if (this.config.heavyCloseRangeMeters !== undefined && info.dist > this.config.heavyCloseRangeMeters) {
+        baseCracks = 1;
+      }
+
+      const result = target.applyHit(baseCracks, info.isCap, info.dir);
+      if (result) {
+        this.emitHitFeedback(result);
+      }
+    }
+
+    // Milk Bottle Heavy Splash Cannon area splash (1 crack to nearby bottles not hit directly)
+    if (this.config.splashRadius && splashImpactPoint) {
+      for (const [bottleId, target] of targets) {
+        if (hitTargets.has(bottleId) || !target.alive) continue;
+        const center = target.getPosition().add(new Vector3(0, 0.85, 0));
+        if (Vector3.Distance(center, splashImpactPoint) <= this.config.splashRadius) {
+          const result = target.applyHit(1, false, center.subtract(splashImpactPoint).normalize());
+          if (result) {
+            this.emitHitFeedback(result);
+          }
+        }
+      }
+    }
+
     if (this.ammo <= 0) {
       this.startReload();
     }
+  }
+
+  private emitHitFeedback(result: HitResult): void {
+    if (result.shattered) {
+      this.sound.playShatter();
+      if (result.isCapShot) this.sound.playCapShot();
+    } else if (result.isCapShot) {
+      this.sound.playCapShot();
+    } else {
+      this.sound.playBodyCrack();
+    }
+    this.onHit?.(result);
   }
 }

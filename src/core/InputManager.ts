@@ -2,14 +2,18 @@
  * Centralized keyboard + pointer-lock mouse input manager.
  *
  * Handles WASD movement, Space jump, Shift sprint, Left-Click shooting,
- * E ability, R reload, V camera toggle, H self-crack test, and raw pointer-lock look.
+ * Right-Click sniper zoom, E ability, R reload, V camera toggle, H self-crack test,
+ * and 1-6 instant bottle character switching.
  */
+
+import { CHARACTER_ORDER, CharacterId } from '../config/characters';
 
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
   private readonly keysDown = new Set<string>();
   private jumpQueued = false;
   private firing = false;
+  private aiming = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private pointerLocked = false;
@@ -19,6 +23,7 @@ export class InputManager {
   public onAbilityKey?: () => void;
   public onReloadKey?: () => void;
   public onTestDamageKey?: () => void;
+  public onSelectCharacter?: (id: CharacterId) => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -43,7 +48,10 @@ export class InputManager {
     return this.pointerLocked && this.firing;
   }
 
-  /** Normalized local-space movement axes: x = strafe (-1..1), z = forward (-1..1). */
+  public isAiming(): boolean {
+    return this.pointerLocked && this.aiming;
+  }
+
   public getMoveAxes(): { x: number; z: number } {
     const forward = (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
     const strafe = (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
@@ -58,14 +66,12 @@ export class InputManager {
     return this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
   }
 
-  /** Returns true once per Space press (supports jump buffering in controller). */
   public consumeJumpPress(): boolean {
     const pressed = this.jumpQueued;
     this.jumpQueued = false;
     return pressed;
   }
 
-  /** Consumes accumulated pointer-lock mouse movement since last frame. */
   public consumeLookDelta(): { dx: number; dy: number } {
     const dx = this.lookDeltaX;
     const dy = this.lookDeltaY;
@@ -87,6 +93,14 @@ export class InputManager {
       if (e.code === 'KeyE') this.onAbilityKey?.();
       if (e.code === 'KeyR') this.onReloadKey?.();
       if (e.code === 'KeyH') this.onTestDamageKey?.();
+
+      // Quick character hot-swap with keys 1-6
+      if (e.code.startsWith('Digit')) {
+        const idx = Number(e.code.slice(5)) - 1;
+        if (idx >= 0 && idx < CHARACTER_ORDER.length) {
+          this.onSelectCharacter?.(CHARACTER_ORDER[idx]);
+        }
+      }
     }
   };
 
@@ -95,21 +109,25 @@ export class InputManager {
   };
 
   private readonly handleMouseDown = (e: MouseEvent): void => {
-    if (e.button === 0 && this.pointerLocked) {
-      this.firing = true;
-    }
+    if (!this.pointerLocked) return;
+    if (e.button === 0) this.firing = true;
+    if (e.button === 2) this.aiming = true;
   };
 
   private readonly handleMouseUp = (e: MouseEvent): void => {
-    if (e.button === 0) {
-      this.firing = false;
-    }
+    if (e.button === 0) this.firing = false;
+    if (e.button === 2) this.aiming = false;
+  };
+
+  private readonly handleContextMenu = (e: MouseEvent): void => {
+    if (this.pointerLocked) e.preventDefault();
   };
 
   private readonly handleBlur = (): void => {
     this.keysDown.clear();
     this.jumpQueued = false;
     this.firing = false;
+    this.aiming = false;
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
@@ -126,6 +144,7 @@ export class InputManager {
       this.keysDown.clear();
       this.jumpQueued = false;
       this.firing = false;
+      this.aiming = false;
       this.lookDeltaX = 0;
       this.lookDeltaY = 0;
     }
@@ -137,6 +156,7 @@ export class InputManager {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mouseup', this.handleMouseUp);
+    window.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -147,6 +167,7 @@ export class InputManager {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    window.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);

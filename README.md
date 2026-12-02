@@ -10,7 +10,7 @@
 
 - [x] **Phase 1:** GitHub repo, Vite + TypeScript + Babylon.js 8 + Havok WASM setup, GitHub Actions Pages CI/CD, Soda Bottle `.glb`, first-person controller
 - [x] **Phase 2:** **Village Square** Draco greybox map (fountain, bell tower, shops, market stalls, east balcony), shooting & reloading, crack damage + cap shots (+1 bonus crack), 5s/2s crack healing, leaking liquid drips, Havok glass-shard shatter physics (`soda_bottle_shattered.glb`), liquid splash decals, wooden crate respawns, and procedural Web Audio glass SFX
-- [ ] **Phase 3:** All 6 bottle characters (`Soda`, `Wine`, `Hot Sauce`, `Milk`, `Perfume`, `Message in a Bottle`), crack stages, animations, and special abilities
+- [x] **Phase 3:** All 6 bottle characters (`Soda`, `Wine`, `Hot Sauce`, `Milk`, `Perfume`, `Message in a Bottle`) modeled & Draco-exported via live Blender MCP (`29–33 KB` each), distinct first-person weapons, character selector (`1–6` hot-swap), and all 6 special `E` abilities (`Shake Up`, `Uncork`, `Spicy Trail`, `Pasteurize`, `Cloud`, `Radar Note`)
 - [ ] **Phase 4:** Detailed storybook village maps (after greybox approvals):
   1. **Village Square** *(warm daytime)* — central fountain plaza, cork-roofed shops, alleys & bell tower
   2. **Tavern Hill** *(golden-hour sunset)* — hilltop tavern, brewery, underground cellars & vineyard terraces
@@ -29,11 +29,13 @@
 | Click Canvas | Lock mouse pointer & unlock Web Audio |
 | `W` `A` `S` `D` | Move |
 | `Mouse` | Aim / Look |
-| `Left Click` | Shoot fizzy bubbles (aim for the red **Cap** for +1 bonus crack!) |
+| `Left Click` | Shoot character weapon (aim for the **Cap** for +1 bonus crack!) |
+| `Right Click` | Sniper Zoom (Wine Bottle) |
 | `R` | Reload magazine |
 | `Space` | Jump |
 | `Shift` | Sprint |
-| `E` | Character Ability *(Phase 3)* |
+| `E` | Character Special Ability (`Shake Up`, `Uncork`, `Spicy Trail`, `Pasteurize`, `Cloud`, `Radar Note`) |
+| `1` – `6` | Hot-swap between all 6 bottle characters live |
 | `V` | Toggle 1st-Person / 3rd-Person bottle view |
 | `H` | Self-test taking a crack (inspect HUD cracks, 5s auto-heal & 3s crate respawn) |
 | `Esc` | Release pointer lock |
