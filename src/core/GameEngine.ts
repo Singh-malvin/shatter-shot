@@ -1,12 +1,11 @@
 /**
- * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Village Square v2 PBR Edition).
+ * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Phase 5: Bots & Game Modes).
  *
  * Orchestrates:
- *  - Fullscreen loading screen with live download progress
- *  - Realistic 280m x 240m Village Square (Poly Haven CC0 PBR textures, Draco GLB)
- *  - Poly Haven `sunflowers_puresky` sky dome, warm directional sun shadows & distance fog
- *  - Low / Medium / High graphics quality presets + 10Hz distance LOD prop culling for 60 FPS
- *  - All 6 stylized glass-refraction bottle characters, distinct weapons & E special abilities
+ *  - Realistic 280m x 240m Village Square v2 (Poly Haven CC0 PBR, Draco GLB)
+ *  - 3 playable offline-ready modes: Bot Practice, Free-for-All (25), Team Deathmatch (Glass vs Plastic 25)
+ *  - Autonomous street-navigating AI bottle bots (roam, flank, strafe, duel, retreat-to-heal)
+ *  - Slow-motion final shatter climax, live Tab Scoreboard, and Low/Medium/High graphics presets
  */
 
 import {
@@ -24,7 +23,14 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
-import { CHARACTERS, CharacterId, DAMAGE_RULES, DEFAULT_CHARACTER_ID } from '../config/characters';
+import {
+  CHARACTER_ORDER,
+  CHARACTERS,
+  CharacterId,
+  DAMAGE_RULES,
+  DEFAULT_CHARACTER_ID,
+} from '../config/characters';
+import { GAME_MODES, GameModeId, TeamId } from '../config/gameModes';
 import {
   GRAPHICS_PRESETS,
   GraphicsQuality,
@@ -35,14 +41,27 @@ import { getNetworkConfig } from '../config/network';
 import { InputManager } from './InputManager';
 import { FirstPersonController } from './FirstPersonController';
 import { WeaponSystem } from './WeaponSystem';
+import { MatchManager } from './MatchManager';
 import { loadArenaMap, LoadedMap } from '../maps/MapLoader';
 import { loadBottleModel } from '../characters/BottleViewModel';
-import { BottleEntity, TargetPatrolConfig } from '../characters/BottleEntity';
+import { BottleEntity, HitResult } from '../characters/BottleEntity';
 import { AbilitySystem } from '../characters/AbilitySystem';
+import { BotController } from '../ai/BotController';
 import { CrackTextureFactory } from '../effects/CrackTextureFactory';
 import { ShatterSystem } from '../effects/ShatterSystem';
 import { SoundFX } from '../effects/SoundFX';
 import { HudOverlay } from '../ui/HudOverlay';
+
+const BOT_NAMES = [
+  'FizzKid',
+  'CorkShot',
+  'ChiliPop',
+  'DairyTank',
+  'MistDash',
+  'SeaScroll',
+  'Glassjaw',
+  'CapCracker',
+];
 
 export class GameEngine {
   private readonly uiRoot: HTMLElement;
@@ -52,6 +71,7 @@ export class GameEngine {
   private readonly sound: SoundFX;
   private readonly crackTextures: CrackTextureFactory;
   private readonly shatterSystem: ShatterSystem;
+  private readonly match: MatchManager;
   private readonly hud: HudOverlay;
 
   private sunLight: DirectionalLight | null = null;
@@ -61,17 +81,21 @@ export class GameEngine {
   private controller: FirstPersonController | null = null;
   private weapon: WeaponSystem | null = null;
   private abilities: AbilitySystem | null = null;
-  private readonly targets = new Map<string, BottleEntity>();
+  private botController: BotController | null = null;
+  private readonly bots = new Map<string, BottleEntity>();
 
   private activeCharId: CharacterId = DEFAULT_CHARACTER_ID;
+  private activeModeId: GameModeId = 'tdm';
+  private playerTeam: TeamId = 'glass';
   private graphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
   private switchingChar = false;
+  private matchOverShown = false;
+
   private playerCracks = 0;
   private playerAlive = true;
   private playerTimeSinceHit = 0;
   private playerHealTimer = 0;
   private playerRespawnTimer = 0;
-  private elapsedSeconds = 0;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.uiRoot = uiRoot;
@@ -87,7 +111,6 @@ export class GameEngine {
     this.scene.clearColor = new Color4(0.64, 0.80, 0.94, 1.0);
     this.scene.ambientColor = new Color3(0.28, 0.27, 0.25);
 
-    // Subtle warm sunlit atmospheric fog in the distance for depth & realism
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogColor = new Color3(0.78, 0.85, 0.90);
     this.scene.fogDensity = GRAPHICS_PRESETS[this.graphicsQuality].fogDensity;
@@ -96,10 +119,17 @@ export class GameEngine {
     this.sound = new SoundFX();
     this.crackTextures = new CrackTextureFactory(this.scene);
     this.shatterSystem = new ShatterSystem(this.scene);
+    this.match = new MatchManager(this.activeModeId);
 
     const character = CHARACTERS[this.activeCharId];
     const netConfig = getNetworkConfig();
-    this.hud = new HudOverlay(this.uiRoot, character, netConfig.offlineOnly, this.graphicsQuality);
+    this.hud = new HudOverlay(
+      this.uiRoot,
+      character,
+      netConfig.offlineOnly,
+      this.activeModeId,
+      this.graphicsQuality
+    );
 
     this.hud.onPlayClick = () => {
       this.sound.unlock();
@@ -108,15 +138,24 @@ export class GameEngine {
     this.hud.onSelectCharacter = (id) => {
       void this.switchCharacter(id);
     };
+    this.hud.onSelectMode = (modeId) => {
+      void this.startMatch(modeId);
+    };
     this.hud.onSelectGraphics = (quality) => {
       this.applyGraphicsQuality(quality);
     };
+    this.hud.onPlayAgain = () => {
+      void this.startMatch(this.activeModeId).then(() => {
+        this.input.requestPointerLock();
+      });
+    };
+
     this.input.onPointerLockChange = (locked) => {
       this.hud.setPointerLocked(locked);
     };
     this.input.onAbilityKey = () => {
-      if (this.playerAlive && this.controller && this.abilities) {
-        this.abilities.trigger(this.controller.getBasePosition(), this.targets);
+      if (this.playerAlive && !this.match.isFinished() && this.controller && this.abilities) {
+        this.abilities.trigger(this.controller.getBasePosition(), this.bots, this.playerTeam);
       }
     };
     this.input.onReloadKey = () => {
@@ -124,7 +163,7 @@ export class GameEngine {
     };
     this.input.onTestDamageKey = () => {
       if (this.playerAlive) {
-        this.applyPlayerCrack(1, 'Self-Test');
+        this.applyPlayerCrack(1, false, null, 'Self-Test');
       }
     };
     this.input.onSelectCharacter = (id) => {
@@ -137,7 +176,7 @@ export class GameEngine {
   public async start(): Promise<void> {
     this.hud.setLoadingProgress(0.08, 'Setting up sunlit village sky & lighting...');
 
-    // 1. Realistic Poly Haven Sky Dome (`sunflowers_puresky.jpg`, CC0) + warm daylight sun
+    // 1. Poly Haven Sky Dome + Daylight Sun
     this.skyDome = new PhotoDome(
       'VillageSkyDome',
       `${import.meta.env.BASE_URL}assets/sky/sunflowers_puresky.jpg`,
@@ -163,7 +202,7 @@ export class GameEngine {
     this.shadowGenerator = new ShadowGenerator(preset.shadowMapSize, this.sunLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
 
-    // 2. Initialize Havok WASM Physics
+    // 2. Havok WASM Physics
     this.hud.setLoadingProgress(0.18, 'Initializing Havok 3D Physics WASM...');
     const havokInstance = await HavokPhysics({
       locateFile: (file: string) => `${import.meta.env.BASE_URL}wasm/${file}`,
@@ -171,7 +210,7 @@ export class GameEngine {
     const havokPlugin = new HavokPlugin(true, havokInstance);
     this.scene.enablePhysics(new Vector3(0, -24, 0), havokPlugin);
 
-    // 3. Load Detailed Realistic Village Square v2 (Draco GLB) with live progress bar!
+    // 3. Load Village Square v2 PBR Draco GLB
     this.hud.setLoadingProgress(0.24, 'Downloading Village Square (PBR + Draco)...');
     const [map] = await Promise.all([
       loadArenaMap(
@@ -185,9 +224,10 @@ export class GameEngine {
       this.shatterSystem.preloadTemplates(),
     ]);
     this.loadedMap = map;
+    this.botController = new BotController(this.scene, this.shatterSystem, map.spawns);
 
-    // 4. Spawn Player Controller at South Hamlet Gate Spawn facing straight down Main Cobble Avenue
-    this.hud.setLoadingProgress(0.84, 'Spawning bottle characters...');
+    // 4. Spawn Player Controller
+    this.hud.setLoadingProgress(0.84, 'Spawning AI bottle roster...');
     const character = CHARACTERS[this.activeCharId];
     const primarySpawn = map.spawns[0];
     this.controller = new FirstPersonController(
@@ -197,8 +237,6 @@ export class GameEngine {
       primarySpawn.position,
       primarySpawn.yaw
     );
-    this.shatterSystem.spawnCrateDropEffect(primarySpawn.position);
-
     const playerBody = await loadBottleModel(this.scene, character, 'Player_Bottle', this.shadowGenerator);
     this.controller.attachBodyModel(playerBody);
 
@@ -212,10 +250,7 @@ export class GameEngine {
       character
     );
     this.weapon.onFired = (strength) => this.controller?.addScreenShake(0.012 * strength);
-    this.weapon.onHit = (result) => {
-      this.hud.showHitFeedback(result);
-      if (result.shattered) this.controller?.addScreenShake(0.045);
-    };
+    this.weapon.onHit = (result) => this.handlePlayerHitEnemy(result);
 
     this.abilities = new AbilitySystem(
       this.scene,
@@ -227,107 +262,72 @@ export class GameEngine {
     this.abilities.onBoostUpward = (vy) => this.controller?.applyVerticalBoost(vy);
     this.abilities.onScreenShake = (amt) => this.controller?.addScreenShake(amt);
     this.abilities.onStatusToast = (msg) => this.hud.showToast(msg);
-    this.abilities.onAbilityHit = (res) => this.hud.showHitFeedback(res);
+    this.abilities.onAbilityHit = (res) => this.handlePlayerHitEnemy(res);
 
-    // 6. Spawn all 6 stylized glass-refraction Bottle Characters across Village Square v2!
-    //    (Note: Blender (x, y) -> Babylon (-x, -z) via glTF __root__; spawn raycast snaps each onto exact terrain height!)
-    const targetSpecs: { id: string; charId: CharacterId; name: string; x: number; z: number; yOverride?: number; axis: Vector3; amp: number; spd: number; fires?: boolean }[] = [
-      {
-        id: 'target_soda_southave',
-        charId: 'soda',
-        name: 'Soda Gatekeeper (3)',
-        x: 2.0, z: 86.0, axis: new Vector3(1, 0, 0), amp: 4.5, spd: 1.2,
-      },
-      {
-        id: 'target_milk_fountain',
-        charId: 'milk',
-        name: 'Milk Tank (4)',
-        x: 0.0, z: 12.0, axis: new Vector3(1, 0, 0), amp: 5.0, spd: 0.85, fires: true,
-      },
-      {
-        id: 'target_hotsauce_bakery',
-        charId: 'hot_sauce',
-        name: 'Hot Sauce Brawler (3)',
-        x: 20.0, z: 36.0, axis: new Vector3(0, 0, 1), amp: 4.2, spd: 1.25,
-      },
-      {
-        id: 'target_wine_belltower',
-        charId: 'wine',
-        name: 'Bell Tower Sniper (2)',
-        x: 54.5, z: -14.5, yOverride: 13.8, axis: new Vector3(0, 0, 1), amp: 2.0, spd: 0.8,
-      },
-      {
-        id: 'target_perfume_bridge',
-        charId: 'perfume',
-        name: 'River Bridge Dash (2)',
-        x: -72.0, z: 0.0, yOverride: 0.7, axis: new Vector3(1, 0, 0), amp: 5.5, spd: 1.7,
-      },
-      {
-        id: 'target_message_north',
-        charId: 'message',
-        name: 'North Market Scout (3)',
-        x: -4.0, z: -38.0, axis: new Vector3(1, 0, 0), amp: 5.0, spd: 1.35, fires: true,
-      },
-    ];
+    // 6. Start default match (Team Deathmatch 4v4 Glass vs Plastic!)
+    await this.startMatch(this.activeModeId);
 
-    for (const spec of targetSpecs) {
-      const groundY = spec.yOverride !== undefined ? spec.yOverride : this.sampleTerrainY(spec.x, spec.z);
-      const patrol: TargetPatrolConfig = {
-        homePos: new Vector3(spec.x, groundY, spec.z),
-        patrolAxis: spec.axis,
-        patrolAmplitude: spec.amp,
-        patrolSpeed: spec.spd,
-        firesBack: spec.fires,
-      };
-      const entity = await BottleEntity.create(
-        spec.id,
-        spec.name,
-        this.scene,
-        CHARACTERS[spec.charId],
-        this.crackTextures,
-        this.shatterSystem,
-        patrol,
-        this.shadowGenerator
-      );
-      this.targets.set(spec.id, entity);
-    }
-
-    // Apply initial graphics preset (Low / Medium / High)
     this.applyGraphicsQuality(this.graphicsQuality);
-    this.hud.setLoadingProgress(1, 'Village Square ready!');
-    window.setTimeout(() => this.hud.hideLoadingScreen(), 220);
+    this.hud.setLoadingProgress(1, 'Ready!');
+    window.setTimeout(() => this.hud.hideLoadingScreen(), 200);
 
-    // 7. Main 60 FPS Loop with 10Hz LOD prop culling
+    // 7. Main 60 FPS Loop (with dramatic slow-motion final shatter!)
     this.scene.onBeforeRenderObservable.add(() => {
-      const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.05);
-      this.elapsedSeconds += dt;
+      const realDt = Math.min(this.engine.getDeltaTime() / 1000, 0.05);
+      const timeScale = this.match.update(realDt);
+      const dt = realDt * timeScale;
+
+      this.hud.setSlowMoVisible(this.match.isSlowMotion());
+
+      // Reveal Match Over screen once slow-motion climax completes
+      if (this.match.isFinished() && !this.match.isSlowMotion() && !this.matchOverShown) {
+        this.matchOverShown = true;
+        document.exitPointerLock?.();
+        this.hud.showMatchOver(this.match.getSnapshot());
+      }
 
       this.shatterSystem.update(dt);
       this.updatePlayerHealthAndRespawn(dt);
 
       if (this.controller && this.weapon && this.abilities) {
         const telemetry = this.controller.update(dt);
+        const canFight = this.playerAlive && this.input.isPointerLocked() && !this.match.isFinished();
+
         const ammoState = this.weapon.update(
           dt,
           this.input.isFiring(),
-          this.playerAlive && this.input.isPointerLocked(),
-          this.targets
+          canFight,
+          this.bots,
+          this.playerTeam
         );
-        const abilityState = this.abilities.update(dt, this.targets);
+        const abilityState = this.abilities.update(dt, this.bots, this.playerTeam);
 
-        // Distance-cull tiny decorative props (grass tufts, ivy, flower boxes, distant window trim)
+        // Update autonomous AI bottle bots (roaming, dueling, strafing, bot-vs-bot shatters!)
+        if (!this.match.isFinished() || this.match.isSlowMotion()) {
+          this.botController?.update(dt, this.bots, {
+            isLineObscuredByCloud: (a, b) => this.abilities?.isLineObscuredByCloud(a, b) ?? false,
+            getPlayerState: () => ({
+              alive: this.playerAlive,
+              pos: this.controller!.getBasePosition(),
+              eyePos: this.controller!.camera.globalPosition,
+              team: this.playerTeam,
+            }),
+            onBotHitPlayer: (cracks, isCap, attackerId, attackerName) => {
+              this.applyPlayerCrack(cracks, isCap, attackerId, attackerName);
+            },
+            onBotShatteredBot: (res, attackerName) => {
+              this.handleBotShatteredBot(res, attackerName);
+            },
+          });
+        }
+
         const cullDist = GRAPHICS_PRESETS[this.graphicsQuality].detailCullDistance;
         this.loadedMap?.updateLodCulling(telemetry.position, cullDist);
 
         this.hud.updateTelemetry(this.engine.getFps(), telemetry);
         this.hud.updateAmmo(ammoState);
         this.hud.updateAbility(abilityState);
-
-        for (const target of this.targets.values()) {
-          target.update(dt, this.elapsedSeconds, telemetry.position, (from, to, attackerName) => {
-            this.handleIncomingPracticeShot(from, to, attackerName);
-          });
-        }
+        this.hud.updateMatchHud(this.match.getSnapshot(), this.input.isScoreboardHeld());
       }
     });
 
@@ -336,13 +336,96 @@ export class GameEngine {
     });
   }
 
+  /** Cleanly initializes or restarts Bot Practice, FFA (25), or TDM (Glass vs Plastic 25). */
+  public async startMatch(modeId: GameModeId): Promise<void> {
+    this.activeModeId = modeId;
+    const mode = GAME_MODES[modeId];
+    this.playerTeam = mode.teamBased ? 'glass' : 'none';
+    this.matchOverShown = false;
+    this.hud.hideMatchOver();
+    this.match.reset(modeId);
+
+    // Clear existing bots
+    for (const bot of this.bots.values()) {
+      bot.dispose();
+    }
+    this.bots.clear();
+    this.botController?.clear();
+
+    // Register local player
+    this.match.registerCombatant('player', 'You', this.activeCharId, this.playerTeam, true);
+    this.respawnPlayer();
+
+    // Spawn AI bots across Village Square's lanes (balanced 3 Glass + 4 Plastic in TDM for 4v4!)
+    const initialSpots: [number, number][] = [
+      [0, 16],       // Market Square South
+      [0, -16],      // Market Square North
+      [44, -2],      // St. Cork's Church Steps
+      [-50, 0],      // East Promenade Bridge
+      [2, 58],       // South Cobble Ave
+      [-3, -58],     // North Cobble Ave
+      [-86, 0],      // Across Arched Stone Bridge
+    ];
+
+    for (let i = 0; i < mode.botCount; i++) {
+      const charId = CHARACTER_ORDER[i % CHARACTER_ORDER.length];
+      const botId = `bot_${i + 1}`;
+      const botName = BOT_NAMES[i % BOT_NAMES.length];
+      const team: TeamId = mode.teamBased ? (i < 3 ? 'glass' : 'plastic') : 'none';
+
+      const [sx, sz] = initialSpots[i % initialSpots.length];
+      const sy = this.sampleTerrainY(sx, sz);
+      const startPos = new Vector3(sx, sy, sz);
+
+      const entity = await BottleEntity.create(
+        botId,
+        botName,
+        team,
+        this.scene,
+        CHARACTERS[charId],
+        this.crackTextures,
+        this.shatterSystem,
+        startPos,
+        this.shadowGenerator ?? undefined
+      );
+
+      this.bots.set(botId, entity);
+      this.botController?.addBot(entity);
+      this.match.registerCombatant(botId, botName, charId, team, false);
+    }
+
+    this.hud.showToast(
+      mode.teamBased
+        ? 'TDM Started: You are on TEAM GLASS (Cyan)!'
+        : `${mode.name} Started!`
+    );
+  }
+
+  private handlePlayerHitEnemy(result: HitResult): void {
+    this.hud.showHitFeedback(result);
+    if (result.shattered) {
+      this.controller?.addScreenShake(0.045);
+      const ended = this.match.recordShatter('player', result.targetId, result.isCapShot);
+      if (ended) {
+        this.sound.playCapShot();
+      }
+    }
+  }
+
+  private handleBotShatteredBot(result: HitResult, attackerName: string): void {
+    this.hud.pushKillFeed(
+      `${attackerName} shattered ${result.targetName}${result.isCapShot ? ' (CAP!)' : ''}`,
+      result.isCapShot
+    );
+    this.match.recordShatter(result.attackerId, result.targetId, result.isCapShot);
+  }
+
   private sampleTerrainY(x: number, z: number): number {
     const ray = new Ray(new Vector3(x, 35, z), new Vector3(0, -1, 0), 60);
     const hit = this.scene.pickWithRay(ray, (m) => Boolean(m.metadata?.isCollider));
     return hit?.hit && hit.pickedPoint ? hit.pickedPoint.y : 0.2;
   }
 
-  /** Dynamically applies Low / Medium / High performance & visual fidelity preset. */
   public applyGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     saveGraphicsQuality(quality);
@@ -355,7 +438,6 @@ export class GameEngine {
       this.sunLight.shadowEnabled = preset.shadowsEnabled;
     }
 
-    // Toggle expensive glass refraction on High vs sleek glossy clearcoat glass on Low/Med
     for (const mat of this.scene.materials) {
       if (mat instanceof PBRMaterial && mat.name.includes('Glass')) {
         mat.subSurface.isRefractionEnabled = preset.glassRefraction;
@@ -375,6 +457,7 @@ export class GameEngine {
       this.playerTimeSinceHit = 0;
       this.playerHealTimer = 0;
 
+      this.match.updateCharacter('player', id);
       this.controller?.setCharacter(char);
       this.weapon?.setCharacter(char);
       this.abilities?.setCharacter(char);
@@ -395,32 +478,13 @@ export class GameEngine {
     }
   }
 
-  private handleIncomingPracticeShot(from: Vector3, playerEyePos: Vector3, attackerName: string): void {
-    if (!this.playerAlive) return;
-    if (this.abilities?.isLineObscuredByCloud(from, playerEyePos)) return;
-
-    const toPlayer = playerEyePos.subtract(from);
-    const dist = toPlayer.length();
-    if (dist < 0.5) return;
-
-    const dir = toPlayer.scale(1 / dist);
-    const ray = new Ray(from, dir, dist - 0.5);
-    const blocked = this.scene.pickWithRay(ray, (m) => Boolean(m.metadata?.isCollider));
-    if (blocked?.hit) return;
-
-    const hitPlayer = Math.random() < 0.42;
-    const endPoint = hitPlayer
-      ? playerEyePos.clone()
-      : playerEyePos.add(new Vector3((Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 2.2));
-    this.shatterSystem.spawnBubbleTracer(from, endPoint, '#ff6b35');
-
-    if (hitPlayer) {
-      this.applyPlayerCrack(1, attackerName);
-    }
-  }
-
-  private applyPlayerCrack(amount: number, sourceName: string): void {
-    if (!this.playerAlive) return;
+  private applyPlayerCrack(
+    amount: number,
+    isCapShot: boolean,
+    attackerId: string | null,
+    sourceName: string
+  ): void {
+    if (!this.playerAlive || this.match.isFinished()) return;
     if (this.abilities?.tryBlockIncomingHit()) {
       this.controller?.addScreenShake(0.025);
       return;
@@ -438,7 +502,8 @@ export class GameEngine {
       this.sound.playShatter();
       this.hud.updatePlayerCracks(this.playerCracks, false);
       this.hud.setRespawnCountdown(this.playerRespawnTimer);
-      this.hud.pushKillFeed(`${sourceName} shattered you!`);
+      this.hud.pushKillFeed(`${sourceName} shattered you${isCapShot ? ' (CAP!)' : ''}!`, isCapShot);
+      this.match.recordShatter(attackerId, 'player', isCapShot);
 
       if (this.controller) {
         this.shatterSystem.triggerShatter(this.controller.getBasePosition(), char.liquidColor);
@@ -454,7 +519,7 @@ export class GameEngine {
     if (!this.playerAlive) {
       this.playerRespawnTimer -= dt;
       this.hud.setRespawnCountdown(this.playerRespawnTimer);
-      if (this.playerRespawnTimer <= 0) {
+      if (this.playerRespawnTimer <= 0 && !this.match.isFinished()) {
         this.respawnPlayer();
       }
       return;
@@ -485,7 +550,12 @@ export class GameEngine {
     this.weapon?.resetMagazine();
 
     if (this.controller && this.loadedMap && this.loadedMap.spawns.length > 0) {
-      const spawn = this.loadedMap.spawns[Math.floor(Math.random() * this.loadedMap.spawns.length)];
+      const pool =
+        this.playerTeam === 'glass'
+          ? this.loadedMap.spawns.filter((s) => s.name.includes('SOUTH'))
+          : this.loadedMap.spawns;
+      const list = pool.length > 0 ? pool : this.loadedMap.spawns;
+      const spawn = list[Math.floor(Math.random() * list.length)];
       this.controller.teleport(spawn.position, spawn.yaw);
       this.controller.setFrozen(false);
       this.shatterSystem.spawnCrateDropEffect(spawn.position);
@@ -503,7 +573,7 @@ export class GameEngine {
     this.abilities?.dispose();
     this.loadedMap?.dispose();
     this.skyDome?.dispose();
-    for (const t of this.targets.values()) t.dispose();
+    for (const b of this.bots.values()) b.dispose();
     this.shatterSystem.dispose();
     this.crackTextures.dispose();
     this.input.dispose();

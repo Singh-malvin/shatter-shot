@@ -20,6 +20,7 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import { CharacterConfig } from '../config/characters';
+import { TeamId } from '../config/gameModes';
 import { BottleEntity, HitResult } from './BottleEntity';
 import { ShatterSystem } from '../effects/ShatterSystem';
 import { SoundFX } from '../effects/SoundFX';
@@ -150,7 +151,7 @@ export class AbilitySystem {
   }
 
   /** Trigger the current bottle character's signature `E` ability! */
-  public trigger(playerBasePos: Vector3, targets: Map<string, BottleEntity>): boolean {
+  public trigger(playerBasePos: Vector3, targets: Map<string, BottleEntity>, playerTeam: TeamId): boolean {
     if (this.cooldownRemaining > 0) {
       this.onStatusToast?.(`${this.config.ability.name} ready in ${this.cooldownRemaining.toFixed(1)}s`);
       return false;
@@ -165,7 +166,7 @@ export class AbilitySystem {
         this.castShakeUp(playerBasePos);
         break;
       case 'uncork':
-        this.castUncork(targets);
+        this.castUncork(targets, playerTeam);
         break;
       case 'spicy_trail':
         this.castSpicyTrail(playerBasePos);
@@ -177,7 +178,7 @@ export class AbilitySystem {
         this.castCloud(playerBasePos);
         break;
       case 'radar_note':
-        this.castRadarNote(targets);
+        this.castRadarNote(targets, playerTeam);
         break;
     }
     return true;
@@ -196,13 +197,13 @@ export class AbilitySystem {
     this.onStatusToast?.('SHAKE UP! Carbonation boost!');
   }
 
-  private castUncork(targets: Map<string, BottleEntity>): void {
+  private castUncork(targets: Map<string, BottleEntity>, playerTeam: TeamId): void {
     const origin = this.camera.globalPosition.clone();
     const dir = this.camera.getForwardRay(100).direction.normalize();
     const ray = new Ray(origin, dir, 100);
     this.onScreenShake?.(0.08);
 
-    // Pierce right through ALL walls/cover (`COL_*` completely ignored!) and hit every enemy in line!
+    // Pierce right through ALL walls/cover (`COL_*` completely ignored!) and hit every hostile bottle in line!
     const hits = this.scene.multiPickWithRay(ray, (m) => Boolean(m.isPickable && m.metadata?.bottleId)) ?? [];
     const hitBottleIds = new Set<string>();
     hits.sort((a, b) => a.distance - b.distance);
@@ -213,8 +214,8 @@ export class AbilitySystem {
       hitBottleIds.add(bottleId);
       const isCap = pick.pickedMesh?.metadata?.hitbox === 'cap';
       const target = targets.get(bottleId);
-      if (target) {
-        const res = target.applyHit(2, isCap, dir);
+      if (target && target.isHostileTo(playerTeam)) {
+        const res = target.applyHit(2, isCap, 'player', dir);
         if (res) {
           if (res.shattered) this.sound.playShatter();
           else if (res.isCapShot) this.sound.playCapShot();
@@ -323,17 +324,16 @@ export class AbilitySystem {
     this.onStatusToast?.('CLOUD! Smoke screen deployed!');
   }
 
-  private castRadarNote(targets: Map<string, BottleEntity>): void {
+  private castRadarNote(targets: Map<string, BottleEntity>, playerTeam: TeamId): void {
     this.radarRemaining = 4.0;
     this.clearRadarMarkers();
 
     for (const [id, target] of targets) {
-      if (!target.alive) continue;
-      // Glowing diamond beacon rendered cleanly THROUGH walls via renderingGroupId = 2!
+      if (!target.alive || !target.isHostileTo(playerTeam)) continue;
       const diamond = MeshBuilder.CreatePolyhedron(`RadarMarker_${id}`, { type: 1, size: 0.48 }, this.scene);
       diamond.material = this.radarMat;
       diamond.isPickable = false;
-      diamond.renderingGroupId = 2; // Always draws on top of village walls & shops!
+      diamond.renderingGroupId = 2;
       this.radarMarkers.set(id, diamond);
     }
     this.onStatusToast?.('RADAR NOTE! Enemies revealed for 4s!');
@@ -346,7 +346,7 @@ export class AbilitySystem {
     this.radarMarkers.clear();
   }
 
-  public update(dt: number, targets: Map<string, BottleEntity>): AbilityState {
+  public update(dt: number, targets: Map<string, BottleEntity>, playerTeam: TeamId): AbilityState {
     if (this.cooldownRemaining > 0) {
       this.cooldownRemaining = Math.max(0, this.cooldownRemaining - dt);
     }
@@ -389,11 +389,11 @@ export class AbilitySystem {
       if (p.tickTimer <= 0) {
         p.tickTimer = 1.2;
         for (const target of targets.values()) {
-          if (!target.alive) continue;
+          if (!target.alive || !target.isHostileTo(playerTeam)) continue;
           const tp = target.getPosition();
           const distXZ = Math.hypot(tp.x - p.center.x, tp.z - p.center.z);
           if (distXZ <= p.radius && Math.abs(tp.y - p.center.y) < 1.8) {
-            const res = target.applyHit(1, false);
+            const res = target.applyHit(1, false, 'player');
             if (res) {
               if (res.shattered) this.sound.playShatter();
               else this.sound.playBodyCrack();

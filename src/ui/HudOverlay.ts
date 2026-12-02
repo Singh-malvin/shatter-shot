@@ -1,20 +1,24 @@
 /**
- * Phase 3 Combat HUD & 6-Character Select Overlay for Shatter Shot.
+ * Phase 5 Combat HUD, Mode Selector, Character Select, Tab Scoreboard & Match Over UI.
  *
  * Displays:
- *  - Character select grid on the Start/Pause overlay (all 6 bottles with stat bars & ability info)
- *  - Bottle crack-segment health icon (2-4 segments, no numeric HP bar)
- *  - Bottom-center `[E]` Ability Cooldown widget + Pasteurize Shield / Radar Note status badges
- *  - Dynamic crosshair + body hit marker (`X`) + gold-red `CAP SHOT!` double-X
- *  - Ammo counter, reload bar, shatter feed, and 3-second crate respawn banner
+ *  - Fullscreen loading screen with live download progress
+ *  - Mode selector (Bot Practice / Free-for-All 25 / Team Deathmatch: Glass vs Plastic 25)
+ *  - 6-Bottle Character Select grid with crack/speed stat bars & ability descriptions
+ *  - Low / Medium / High graphics selector
+ *  - Top-center live Match Score banner (TDM Glass vs Plastic or FFA Leader / 25)
+ *  - Hold `Tab` Scoreboard overlay (with Team Glass vs Team Plastic grouping in TDM)
+ *  - Victory / Defeat Match Over overlay after slow-motion final shatter
  */
 
 import { CHARACTER_ORDER, CHARACTERS, CharacterConfig, CharacterId } from '../config/characters';
+import { GAME_MODE_ORDER, GAME_MODES, GameModeId, TEAM_STYLES } from '../config/gameModes';
 import { GRAPHICS_PRESETS, GraphicsQuality } from '../config/graphics';
 import { PlayerTelemetry } from '../core/FirstPersonController';
 import { AmmoState } from '../core/WeaponSystem';
 import { HitResult } from '../characters/BottleEntity';
 import { AbilityState } from '../characters/AbilitySystem';
+import { CombatantStats, MatchSnapshot } from '../core/MatchManager';
 
 export class HudOverlay {
   private readonly root: HTMLElement;
@@ -22,12 +26,23 @@ export class HudOverlay {
   private readonly loadingLabelEl: HTMLDivElement;
   private readonly loadingFillEl: HTMLDivElement;
   private readonly startOverlay: HTMLDivElement;
+  private readonly modeBarEl: HTMLDivElement;
+  private readonly modeDescEl: HTMLDivElement;
   private readonly charGridEl: HTMLDivElement;
   private readonly gfxBtnsEl: HTMLDivElement;
   private readonly playBtnEl: HTMLButtonElement;
+
   private readonly respawnOverlay: HTMLDivElement;
   private readonly respawnSecondsEl: HTMLSpanElement;
+  private readonly scoreboardOverlay: HTMLDivElement;
+  private readonly scoreboardBodyEl: HTMLDivElement;
+  private readonly matchOverOverlay: HTMLDivElement;
+  private readonly matchOverHeadlineEl: HTMLDivElement;
+  private readonly matchOverSubEl: HTMLDivElement;
+  private readonly matchOverTableEl: HTMLDivElement;
+  private readonly slowMoBannerEl: HTMLDivElement;
 
+  private readonly matchBannerEl: HTMLDivElement;
   private readonly fpsValueEl: HTMLSpanElement;
   private readonly speedValueEl: HTMLSpanElement;
   private readonly viewModeEl: HTMLSpanElement;
@@ -55,26 +70,29 @@ export class HudOverlay {
   private readonly damageVignetteEl: HTMLDivElement;
   private readonly killFeedEl: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
-  private readonly shatterScoreEl: HTMLSpanElement;
 
   private character: CharacterConfig;
+  private modeId: GameModeId;
   private graphicsQuality: GraphicsQuality;
   private hitMarkerTimeout: number | null = null;
   private toastTimeout: number | null = null;
-  private shattersCount = 0;
 
   public onPlayClick?: () => void;
   public onSelectCharacter?: (id: CharacterId) => void;
+  public onSelectMode?: (modeId: GameModeId) => void;
   public onSelectGraphics?: (quality: GraphicsQuality) => void;
+  public onPlayAgain?: () => void;
 
   constructor(
     container: HTMLElement,
     character: CharacterConfig,
     offlineOnly: boolean,
+    initialMode: GameModeId,
     initialGraphics: GraphicsQuality
   ) {
     this.root = container;
     this.character = character;
+    this.modeId = initialMode;
     this.graphicsQuality = initialGraphics;
     this.root.innerHTML = '';
 
@@ -86,26 +104,23 @@ export class HudOverlay {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: radial-gradient(circle at center, rgba(15, 23, 42, 0.56), rgba(10, 15, 28, 0.90));
+        background: radial-gradient(circle at center, rgba(15, 23, 42, 0.56), rgba(10, 15, 28, 0.92));
         backdrop-filter: blur(7px);
         pointer-events: auto;
         transition: opacity 0.2s ease;
         z-index: 30;
         overflow-y: auto;
-        padding: 16px;
+        padding: 14px;
       }
-      .ss-overlay.hidden {
-        opacity: 0;
-        pointer-events: none;
-      }
+      .ss-overlay.hidden { opacity: 0; pointer-events: none; }
       .ss-card {
-        width: min(880px, 96vw);
+        width: min(900px, 96vw);
         background: rgba(18, 26, 43, 0.96);
         border: 2px solid rgba(46, 196, 182, 0.65);
         border-radius: 20px;
-        padding: 22px 24px;
+        padding: 20px 24px;
         text-align: center;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
       }
       .ss-badge {
         display: inline-block;
@@ -118,10 +133,10 @@ export class HudOverlay {
         font-weight: 800;
         letter-spacing: 0.08em;
         text-transform: uppercase;
-        margin-bottom: 6px;
+        margin-bottom: 5px;
       }
       .ss-title {
-        font-size: 32px;
+        font-size: 30px;
         font-weight: 900;
         letter-spacing: -0.02em;
         background: linear-gradient(135deg, #5efce8 0%, #ffd166 55%, #ff6b35 100%);
@@ -129,16 +144,40 @@ export class HudOverlay {
         -webkit-text-fill-color: transparent;
         margin-bottom: 4px;
       }
-      .ss-subtitle {
+      .ss-mode-bar {
+        display: flex;
+        justify-content: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 10px 0 6px;
+      }
+      .ss-mode-btn {
+        padding: 8px 16px;
+        border-radius: 10px;
+        border: 1.5px solid rgba(255, 255, 255, 0.18);
+        background: rgba(15, 23, 42, 0.78);
         color: #cbd5e1;
-        font-size: 13px;
-        margin-bottom: 14px;
+        font-size: 12.5px;
+        font-weight: 800;
+        cursor: pointer;
+        transition: all 0.12s ease;
+      }
+      .ss-mode-btn:hover { border-color: rgba(255, 209, 102, 0.7); }
+      .ss-mode-btn.active {
+        background: linear-gradient(135deg, #ffd166, #ff6b35);
+        color: #0b1120;
+        border-color: #ffd166;
+      }
+      .ss-mode-desc {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-bottom: 12px;
       }
       .ss-char-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        gap: 10px;
-        margin-bottom: 16px;
+        gap: 9px;
+        margin-bottom: 12px;
         text-align: left;
       }
       @media (max-width: 720px) {
@@ -147,30 +186,21 @@ export class HudOverlay {
       .ss-char-card {
         background: rgba(15, 23, 42, 0.78);
         border: 2px solid rgba(255, 255, 255, 0.12);
-        border-radius: 13px;
-        padding: 10px 12px;
+        border-radius: 12px;
+        padding: 9px 11px;
         cursor: pointer;
-        transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+        transition: transform 0.12s ease, border-color 0.15s ease;
       }
-      .ss-char-card:hover {
-        transform: translateY(-2px);
-        border-color: rgba(94, 252, 232, 0.55);
-      }
+      .ss-char-card:hover { transform: translateY(-2px); border-color: rgba(94, 252, 232, 0.55); }
       .ss-char-card.selected {
         border-color: #ffd166;
         background: rgba(30, 41, 66, 0.95);
-        box-shadow: 0 0 18px rgba(255, 209, 102, 0.28);
+        box-shadow: 0 0 18px rgba(255, 209, 102, 0.25);
       }
-      .ss-char-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        margin-bottom: 6px;
-      }
+      .ss-char-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
       .ss-char-swatch {
-        width: 14px;
-        height: 14px;
+        width: 13px;
+        height: 13px;
         border-radius: 50%;
         display: inline-block;
         margin-right: 6px;
@@ -186,37 +216,40 @@ export class HudOverlay {
         background: rgba(255, 255, 255, 0.1);
         color: #cbd5e1;
       }
-      .ss-stat-row {
+      .ss-stat-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #94a3b8; margin-top: 2px; }
+      .ss-mini-bar { width: 70px; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+      .ss-mini-fill { height: 100%; border-radius: 99px; }
+      .ss-char-ab {
+        margin-top: 6px;
+        padding-top: 5px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        font-size: 10.5px;
+        color: #e2e8f0;
+        line-height: 1.28;
+      }
+      .ss-gfx-row {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        font-size: 11px;
-        color: #94a3b8;
-        margin-top: 3px;
+        justify-content: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        font-size: 12px;
+        color: #cbd5e1;
       }
-      .ss-mini-bar {
-        width: 72px;
-        height: 6px;
-        border-radius: 99px;
-        background: rgba(255, 255, 255, 0.12);
-        overflow: hidden;
+      .ss-gfx-btn {
+        padding: 5px 13px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(15, 23, 42, 0.75);
+        color: #cbd5e1;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
       }
-      .ss-mini-fill {
-        height: 100%;
-        border-radius: 99px;
-        background: #2ec4b6;
-      }
-      .ss-char-ab {
-        margin-top: 7px;
-        padding-top: 6px;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
-        font-size: 11px;
-        color: #e2e8f0;
-        line-height: 1.3;
-      }
+      .ss-gfx-btn.active { background: #2ec4b6; color: #07131f; border-color: #5efce8; }
       .ss-play-btn {
         width: min(380px, 100%);
-        padding: 13px 22px;
+        padding: 12px 22px;
         border: none;
         border-radius: 12px;
         background: linear-gradient(135deg, #2ec4b6, #0ea5e9);
@@ -225,19 +258,15 @@ export class HudOverlay {
         font-weight: 900;
         cursor: pointer;
         box-shadow: 0 8px 24px rgba(46, 196, 182, 0.35);
-        transition: transform 0.12s ease, filter 0.12s ease;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
       }
-      .ss-play-btn:hover {
-        transform: translateY(-1px);
-        filter: brightness(1.08);
-      }
+      .ss-play-btn:hover { filter: brightness(1.08); }
       .ss-controls-inline {
         display: flex;
         flex-wrap: wrap;
         justify-content: center;
-        gap: 8px 14px;
-        font-size: 11.5px;
+        gap: 6px 12px;
+        font-size: 11px;
         color: #94a3b8;
       }
       .ss-controls-inline kbd {
@@ -267,11 +296,7 @@ export class HudOverlay {
         width: 22px;
         height: 22px;
       }
-      .ss-crosshair span {
-        position: absolute;
-        background: rgba(255, 255, 255, 0.94);
-        box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
-      }
+      .ss-crosshair span { position: absolute; background: rgba(255, 255, 255, 0.94); box-shadow: 0 0 4px rgba(0, 0, 0, 0.85); }
       .ss-ch-t { width: 2px; height: 6px; left: 10px; top: 1px; }
       .ss-ch-b { width: 2px; height: 6px; left: 10px; bottom: 1px; }
       .ss-ch-l { height: 2px; width: 6px; top: 10px; left: 1px; }
@@ -301,11 +326,7 @@ export class HudOverlay {
       }
       .ss-hitmarker::before { transform: rotate(45deg); }
       .ss-hitmarker::after { transform: rotate(-45deg); }
-      .ss-hitmarker.cap::before, .ss-hitmarker.cap::after {
-        background: #ffd166;
-        box-shadow: 0 0 12px rgba(255, 107, 53, 0.95);
-        width: 3.5px;
-      }
+      .ss-hitmarker.cap::before, .ss-hitmarker.cap::after { background: #ffd166; width: 3.5px; }
       .ss-cap-label {
         position: fixed;
         top: calc(50% - 36px);
@@ -322,16 +343,16 @@ export class HudOverlay {
       .ss-cap-label.active { opacity: 1; }
       .ss-topbar {
         position: fixed;
-        top: 14px;
-        left: 16px;
-        right: 16px;
+        top: 12px;
+        left: 14px;
+        right: 14px;
         display: flex;
         justify-content: space-between;
-        align-items: center;
-        gap: 12px;
+        align-items: flex-start;
+        gap: 10px;
       }
       .ss-pill {
-        background: rgba(15, 23, 42, 0.74);
+        background: rgba(15, 23, 42, 0.76);
         border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: 10px;
         padding: 7px 12px;
@@ -340,21 +361,33 @@ export class HudOverlay {
         color: #e2e8f0;
         backdrop-filter: blur(4px);
       }
+      .ss-match-banner {
+        background: rgba(12, 18, 32, 0.86);
+        border: 1.5px solid rgba(255, 209, 102, 0.55);
+        border-radius: 12px;
+        padding: 7px 18px;
+        font-size: 13px;
+        font-weight: 900;
+        letter-spacing: 0.03em;
+        color: #f8fafc;
+        text-align: center;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+      }
       .ss-killfeed {
         position: fixed;
         top: 56px;
-        right: 16px;
+        right: 14px;
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        gap: 6px;
-        max-width: 320px;
+        gap: 5px;
+        max-width: 340px;
       }
       .ss-kf-item {
-        background: rgba(15, 23, 42, 0.82);
+        background: rgba(15, 23, 42, 0.84);
         border-left: 3px solid #ff6b35;
         border-radius: 8px;
-        padding: 6px 11px;
+        padding: 5px 11px;
         font-size: 12px;
         font-weight: 700;
         color: #f8fafc;
@@ -374,24 +407,9 @@ export class HudOverlay {
         backdrop-filter: blur(4px);
       }
       .ss-crack-segs { display: flex; gap: 6px; margin-top: 5px; }
-      .ss-crack-seg {
-        width: 22px;
-        height: 10px;
-        border-radius: 4px;
-        background: #2ec4b6;
-        box-shadow: 0 0 8px rgba(46, 196, 182, 0.55);
-        transition: background 0.2s ease, transform 0.15s ease;
-      }
-      .ss-crack-seg.cracked {
-        background: rgba(239, 35, 60, 0.24);
-        border: 1px dashed rgba(239, 35, 60, 0.85);
-        box-shadow: none;
-        transform: scale(0.92);
-      }
-      .ss-crack-seg.warning {
-        background: #ff6b35;
-        box-shadow: 0 0 10px rgba(255, 107, 53, 0.75);
-      }
+      .ss-crack-seg { width: 22px; height: 10px; border-radius: 4px; background: #2ec4b6; box-shadow: 0 0 8px rgba(46, 196, 182, 0.55); }
+      .ss-crack-seg.cracked { background: rgba(239, 35, 60, 0.24); border: 1px dashed rgba(239, 35, 60, 0.85); box-shadow: none; }
+      .ss-crack-seg.warning { background: #ff6b35; box-shadow: 0 0 10px rgba(255, 107, 53, 0.75); }
       .ss-bottom-center {
         position: fixed;
         bottom: 18px;
@@ -403,31 +421,11 @@ export class HudOverlay {
         border-radius: 14px;
         padding: 9px 16px;
         text-align: center;
-        backdrop-filter: blur(4px);
       }
-      .ss-bottom-center.cooling {
-        border-color: rgba(148, 163, 184, 0.35);
-      }
-      .ss-ab-bar-wrap {
-        margin-top: 5px;
-        height: 5px;
-        width: 100%;
-        border-radius: 99px;
-        background: rgba(255, 255, 255, 0.12);
-        overflow: hidden;
-      }
-      .ss-ab-bar {
-        height: 100%;
-        width: 100%;
-        background: linear-gradient(90deg, #5efce8, #ffd166);
-      }
-      .ss-shield-badge {
-        margin-top: 4px;
-        font-size: 11px;
-        font-weight: 800;
-        color: #7dd3fc;
-        display: none;
-      }
+      .ss-bottom-center.cooling { border-color: rgba(148, 163, 184, 0.35); }
+      .ss-ab-bar-wrap { margin-top: 5px; height: 5px; width: 100%; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+      .ss-ab-bar { height: 100%; width: 100%; background: linear-gradient(90deg, #5efce8, #ffd166); }
+      .ss-shield-badge { margin-top: 4px; font-size: 11px; font-weight: 800; display: none; }
       .ss-bottom-right {
         position: fixed;
         bottom: 18px;
@@ -438,19 +436,10 @@ export class HudOverlay {
         border-radius: 14px;
         padding: 10px 16px;
         text-align: right;
-        backdrop-filter: blur(4px);
       }
       .ss-ammo-row { font-size: 28px; font-weight: 900; line-height: 1; color: #f8fafc; }
       .ss-ammo-mag { font-size: 14px; font-weight: 700; color: #94a3b8; }
-      .ss-reload-bar {
-        margin-top: 6px;
-        height: 5px;
-        width: 100%;
-        border-radius: 99px;
-        background: rgba(255, 255, 255, 0.14);
-        overflow: hidden;
-        opacity: 0;
-      }
+      .ss-reload-bar { margin-top: 6px; height: 5px; width: 100%; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; opacity: 0; }
       .ss-reload-bar.active { opacity: 1; }
       .ss-reload-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #ffd166, #ff6b35); }
       .ss-respawn-banner {
@@ -468,6 +457,49 @@ export class HudOverlay {
         z-index: 25;
       }
       .ss-respawn-banner.active { opacity: 1; }
+      .ss-slowmo-banner {
+        position: fixed;
+        top: 86px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 8px 22px;
+        border-radius: 999px;
+        background: rgba(255, 107, 53, 0.92);
+        color: #0b1120;
+        font-size: 15px;
+        font-weight: 900;
+        letter-spacing: 0.12em;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+        z-index: 28;
+      }
+      .ss-slowmo-banner.active { opacity: 1; }
+      .ss-scoreboard {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(10, 15, 28, 0.62);
+        backdrop-filter: blur(5px);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.12s ease;
+        z-index: 26;
+      }
+      .ss-scoreboard.active { opacity: 1; }
+      .ss-sb-card {
+        width: min(640px, 92vw);
+        background: rgba(16, 24, 40, 0.95);
+        border: 1.5px solid rgba(94, 252, 232, 0.5);
+        border-radius: 16px;
+        padding: 18px 22px;
+      }
+      .ss-sb-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+      .ss-sb-table th { text-align: left; color: #94a3b8; font-size: 11px; text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+      .ss-sb-table td { padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); color: #f8fafc; }
+      .ss-sb-table tr.me td { background: rgba(94, 252, 232, 0.12); font-weight: 800; }
       .ss-toast {
         position: fixed;
         bottom: 94px;
@@ -496,51 +528,9 @@ export class HudOverlay {
         pointer-events: auto;
         transition: opacity 0.35s ease;
       }
-      .ss-loading.hidden {
-        opacity: 0;
-        pointer-events: none;
-      }
-      .ss-load-bar {
-        width: min(420px, 84vw);
-        height: 10px;
-        border-radius: 99px;
-        background: rgba(255, 255, 255, 0.12);
-        overflow: hidden;
-        margin-top: 16px;
-        border: 1px solid rgba(94, 252, 232, 0.35);
-      }
-      .ss-load-fill {
-        height: 100%;
-        width: 5%;
-        background: linear-gradient(90deg, #2ec4b6, #ffd166, #ff6b35);
-        transition: width 0.15s ease;
-      }
-      .ss-gfx-row {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        margin-bottom: 14px;
-        font-size: 12px;
-        color: #cbd5e1;
-      }
-      .ss-gfx-btn {
-        padding: 5px 13px;
-        border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        background: rgba(15, 23, 42, 0.75);
-        color: #cbd5e1;
-        font-size: 12px;
-        font-weight: 700;
-        cursor: pointer;
-        transition: all 0.12s ease;
-      }
-      .ss-gfx-btn:hover { border-color: rgba(94, 252, 232, 0.6); }
-      .ss-gfx-btn.active {
-        background: #2ec4b6;
-        color: #07131f;
-        border-color: #5efce8;
-      }
+      .ss-loading.hidden { opacity: 0; pointer-events: none; }
+      .ss-load-bar { width: min(420px, 84vw); height: 10px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 16px; border: 1px solid rgba(94, 252, 232, 0.35); }
+      .ss-load-fill { height: 100%; width: 5%; background: linear-gradient(90deg, #2ec4b6, #ffd166, #ff6b35); transition: width 0.15s ease; }
     `;
     this.root.appendChild(style);
 
@@ -557,13 +547,15 @@ export class HudOverlay {
 
       <div class="ss-topbar">
         <div class="ss-pill">
-          <strong>SHATTER SHOT</strong> · Village Square · Shatters: <span id="ss-shatters" style="color:#ffd166">0</span> · Keys <strong>1–6</strong> swap bottle · ${offlineOnly ? 'Offline' : 'Online'}
+          <strong>SHATTER SHOT</strong> · Village Square · Hold <strong>Tab</strong> Scoreboard · ${offlineOnly ? 'Offline Bots' : 'Online'}
         </div>
+        <div class="ss-match-banner" id="ss-match-banner">Bot Practice</div>
         <div class="ss-pill">
           <span id="ss-fps">60</span> FPS · <span id="ss-speed">0.0</span> m/s · <span id="ss-view">1st Person (V)</span>
         </div>
       </div>
 
+      <div class="ss-slowmo-banner" id="ss-slowmo">FINAL SHATTER!</div>
       <div class="ss-killfeed" id="ss-killfeed"></div>
 
       <div class="ss-bottom-left">
@@ -601,6 +593,8 @@ export class HudOverlay {
     `;
     this.root.appendChild(hud);
 
+    this.matchBannerEl = hud.querySelector('#ss-match-banner')!;
+    this.slowMoBannerEl = hud.querySelector('#ss-slowmo')!;
     this.fpsValueEl = hud.querySelector('#ss-fps')!;
     this.speedValueEl = hud.querySelector('#ss-speed')!;
     this.viewModeEl = hud.querySelector('#ss-view')!;
@@ -625,8 +619,8 @@ export class HudOverlay {
     this.damageVignetteEl = hud.querySelector('#ss-vignette')!;
     this.killFeedEl = hud.querySelector('#ss-killfeed')!;
     this.toastEl = hud.querySelector('#ss-toast')!;
-    this.shatterScoreEl = hud.querySelector('#ss-shatters')!;
 
+    // Respawn Overlay
     this.respawnOverlay = document.createElement('div');
     this.respawnOverlay.className = 'ss-respawn-banner';
     this.respawnOverlay.innerHTML = `
@@ -636,17 +630,53 @@ export class HudOverlay {
     this.root.appendChild(this.respawnOverlay);
     this.respawnSecondsEl = this.respawnOverlay.querySelector('#ss-respawn-sec')!;
 
-    // Start / Character Select Overlay
+    // Hold-Tab Scoreboard Overlay
+    this.scoreboardOverlay = document.createElement('div');
+    this.scoreboardOverlay.className = 'ss-scoreboard';
+    this.scoreboardOverlay.innerHTML = `<div class="ss-sb-card" id="ss-sb-body"></div>`;
+    this.root.appendChild(this.scoreboardOverlay);
+    this.scoreboardBodyEl = this.scoreboardOverlay.querySelector('#ss-sb-body')!;
+
+    // Match Over Podium Overlay
+    this.matchOverOverlay = document.createElement('div');
+    this.matchOverOverlay.className = 'ss-overlay hidden';
+    this.matchOverOverlay.innerHTML = `
+      <div class="ss-card" style="width:min(680px,94vw);">
+        <div class="ss-badge">Match Complete</div>
+        <div class="ss-title" id="ss-mo-headline">VICTORY!</div>
+        <div id="ss-mo-sub" style="color:#cbd5e1;font-size:14px;margin-bottom:14px;"></div>
+        <div id="ss-mo-table" style="text-align:left;margin-bottom:18px;"></div>
+        <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
+          <button class="ss-play-btn" id="ss-mo-again" style="width:210px;margin:0;">Play Again</button>
+          <button class="ss-mode-btn" id="ss-mo-menu" style="padding:12px 22px;font-size:14px;">Change Mode / Bottle</button>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(this.matchOverOverlay);
+    this.matchOverHeadlineEl = this.matchOverOverlay.querySelector('#ss-mo-headline')!;
+    this.matchOverSubEl = this.matchOverOverlay.querySelector('#ss-mo-sub')!;
+    this.matchOverTableEl = this.matchOverOverlay.querySelector('#ss-mo-table')!;
+    this.matchOverOverlay.querySelector('#ss-mo-again')!.addEventListener('click', () => {
+      this.matchOverOverlay.classList.add('hidden');
+      this.onPlayAgain?.();
+    });
+    this.matchOverOverlay.querySelector('#ss-mo-menu')!.addEventListener('click', () => {
+      this.matchOverOverlay.classList.add('hidden');
+      this.startOverlay.classList.remove('hidden');
+    });
+
+    // Start / Mode & Character Select Overlay
     this.startOverlay = document.createElement('div');
     this.startOverlay.className = 'ss-overlay';
     this.startOverlay.innerHTML = `
       <div class="ss-card">
-        <div class="ss-badge">Village Square · Realistic PBR Edition (280m × 240m)</div>
+        <div class="ss-badge">Phase 5 · AI Bots, Free-for-All & Team Deathmatch</div>
         <div class="ss-title">SHATTER SHOT</div>
-        <div class="ss-subtitle">Pick your bottle (or press <strong>1–6</strong> live) and battle across the Village Square, St. Cork's Church & River Bridge!</div>
+        <div class="ss-mode-bar" id="ss-mode-bar"></div>
+        <div class="ss-mode-desc" id="ss-mode-desc"></div>
         <div class="ss-char-grid" id="ss-char-grid"></div>
         <div class="ss-gfx-row">
-          <span style="font-weight:700;color:#94a3b8;">Graphics Quality:</span>
+          <span style="font-weight:700;color:#94a3b8;">Graphics:</span>
           <div id="ss-gfx-btns" style="display:flex;gap:6px;"></div>
         </div>
         <button class="ss-play-btn" id="ss-play-btn">Play as ${character.name}</button>
@@ -655,18 +685,18 @@ export class HudOverlay {
           <span><kbd>Shift</kbd>Sprint</span>
           <span><kbd>Space</kbd>Jump</span>
           <span><kbd>LMB</kbd>Shoot</span>
-          <span><kbd>RMB</kbd>Sniper Zoom</span>
-          <span><kbd>E</kbd>Special Ability</span>
+          <span><kbd>RMB</kbd>Zoom</span>
+          <span><kbd>E</kbd>Ability</span>
           <span><kbd>R</kbd>Reload</span>
           <span><kbd>1–6</kbd>Swap Bottle</span>
+          <span><kbd>Tab</kbd>Scoreboard</span>
           <span><kbd>V</kbd>3rd Person</span>
-          <span><kbd>H</kbd>Test Crack</span>
         </div>
       </div>
     `;
     this.root.appendChild(this.startOverlay);
 
-    // Fullscreen Loading Screen
+    // Loading Screen
     this.loadingOverlay = document.createElement('div');
     this.loadingOverlay.className = 'ss-loading';
     this.loadingOverlay.innerHTML = `
@@ -679,14 +709,42 @@ export class HudOverlay {
     this.loadingLabelEl = this.loadingOverlay.querySelector('#ss-load-label')!;
     this.loadingFillEl = this.loadingOverlay.querySelector('#ss-load-fill')!;
 
+    this.modeBarEl = this.startOverlay.querySelector('#ss-mode-bar')!;
+    this.modeDescEl = this.startOverlay.querySelector('#ss-mode-desc')!;
     this.charGridEl = this.startOverlay.querySelector('#ss-char-grid')!;
     this.gfxBtnsEl = this.startOverlay.querySelector('#ss-gfx-btns')!;
     this.playBtnEl = this.startOverlay.querySelector('#ss-play-btn')!;
     this.playBtnEl.addEventListener('click', () => this.onPlayClick?.());
 
+    this.renderModeBar();
     this.renderCharacterGrid();
     this.renderGraphicsButtons();
     this.updatePlayerCracks(0, false);
+  }
+
+  private renderModeBar(): void {
+    this.modeBarEl.innerHTML = '';
+    for (const id of GAME_MODE_ORDER) {
+      const m = GAME_MODES[id];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ss-mode-btn${id === this.modeId ? ' active' : ''}`;
+      btn.textContent = m.name + (m.scoreLimit ? ` (${m.scoreLimit})` : '');
+      btn.addEventListener('click', () => {
+        if (this.modeId === id) return;
+        this.modeId = id;
+        this.renderModeBar();
+        this.updatePlayBtnLabel();
+        this.onSelectMode?.(id);
+      });
+      this.modeBarEl.appendChild(btn);
+    }
+    this.modeDescEl.textContent = GAME_MODES[this.modeId].description;
+  }
+
+  private updatePlayBtnLabel(): void {
+    const mode = GAME_MODES[this.modeId];
+    this.playBtnEl.textContent = `Enter ${mode.shortLabel} as ${this.character.name}`;
   }
 
   private renderGraphicsButtons(): void {
@@ -705,15 +763,6 @@ export class HudOverlay {
     });
   }
 
-  public setLoadingProgress(fraction: number, label: string): void {
-    this.loadingFillEl.style.width = `${Math.max(4, Math.min(100, Math.round(fraction * 100)))}%`;
-    this.loadingLabelEl.textContent = label;
-  }
-
-  public hideLoadingScreen(): void {
-    this.loadingOverlay.classList.add('hidden');
-  }
-
   private renderCharacterGrid(): void {
     this.charGridEl.innerHTML = '';
     CHARACTER_ORDER.forEach((id, idx) => {
@@ -724,13 +773,13 @@ export class HudOverlay {
       const crackPct = Math.round((c.crackLimit / 4) * 100);
       card.innerHTML = `
         <div class="ss-char-head">
-          <div style="font-size:13px;font-weight:900;color:#f8fafc;">
+          <div style="font-size:12.5px;font-weight:900;color:#f8fafc;">
             <span class="ss-char-swatch" style="background:${c.liquidColor};border-color:${c.glassColor}"></span>[${idx + 1}] ${c.name}
           </div>
           <span class="ss-char-role">${c.role}</span>
         </div>
-        <div style="font-size:11px;color:#ffd166;font-weight:700;margin-bottom:4px;">
-          ${c.weaponName}${c.isHeavyWeapon ? ' · HEAVY (2 Cracks)' : ''}
+        <div style="font-size:11px;color:#ffd166;font-weight:700;margin-bottom:3px;">
+          ${c.weaponName}${c.isHeavyWeapon ? ' · HEAVY' : ''}
         </div>
         <div class="ss-stat-row">
           <span>Cracks: ${c.crackLimit}</span>
@@ -744,11 +793,18 @@ export class HudOverlay {
           <strong style="color:#5efce8">[E] ${c.ability.name}</strong> (${c.ability.cooldownSeconds}s): ${c.ability.description}
         </div>
       `;
-      card.addEventListener('click', () => {
-        this.onSelectCharacter?.(c.id);
-      });
+      card.addEventListener('click', () => this.onSelectCharacter?.(c.id));
       this.charGridEl.appendChild(card);
     });
+  }
+
+  public setLoadingProgress(fraction: number, label: string): void {
+    this.loadingFillEl.style.width = `${Math.max(4, Math.min(100, Math.round(fraction * 100)))}%`;
+    this.loadingLabelEl.textContent = label;
+  }
+
+  public hideLoadingScreen(): void {
+    this.loadingOverlay.classList.add('hidden');
   }
 
   public setCharacter(character: CharacterConfig): void {
@@ -758,13 +814,108 @@ export class HudOverlay {
     this.bottleLiquidPathEl.setAttribute('fill', character.liquidColor);
     this.abilityNameEl.textContent = character.ability.name;
     this.weaponNameEl.textContent = `${character.weaponName} · [R]`;
-    this.playBtnEl.textContent = `Play as ${character.name}`;
+    this.updatePlayBtnLabel();
     this.renderCharacterGrid();
     this.updatePlayerCracks(0, false);
   }
 
   public setPointerLocked(locked: boolean): void {
-    this.startOverlay.classList.toggle('hidden', locked);
+    if (locked) {
+      this.startOverlay.classList.add('hidden');
+    } else if (this.matchOverOverlay.classList.contains('hidden')) {
+      this.startOverlay.classList.remove('hidden');
+    }
+  }
+
+  public setSlowMoVisible(active: boolean): void {
+    this.slowMoBannerEl.classList.toggle('active', active);
+  }
+
+  public showMatchOver(snapshot: MatchSnapshot): void {
+    this.matchOverHeadlineEl.textContent = snapshot.winnerHeadline;
+    this.matchOverSubEl.textContent = snapshot.winnerSubtitle;
+    this.matchOverTableEl.innerHTML = this.buildScoreboardTableHtml(snapshot);
+    this.startOverlay.classList.add('hidden');
+    this.matchOverOverlay.classList.remove('hidden');
+  }
+
+  public hideMatchOver(): void {
+    this.matchOverOverlay.classList.add('hidden');
+  }
+
+  public updateMatchHud(snapshot: MatchSnapshot, showTabScoreboard: boolean): void {
+    const m = snapshot.mode;
+    const mins = Math.floor(snapshot.elapsedSeconds / 60);
+    const secs = String(Math.floor(snapshot.elapsedSeconds % 60)).padStart(2, '0');
+
+    if (m.teamBased) {
+      this.matchBannerEl.innerHTML =
+        `<span style="color:${TEAM_STYLES.glass.color}">GLASS ${snapshot.glassScore}</span>` +
+        ` <span style="color:#94a3b8;font-weight:700;">/ ${m.scoreLimit} /</span> ` +
+        `<span style="color:${TEAM_STYLES.plastic.color}">${snapshot.plasticScore} PLASTIC</span>` +
+        ` <span style="color:#64748b;margin-left:8px;font-size:11px;">${mins}:${secs}</span>`;
+    } else if (m.scoreLimit !== null) {
+      this.matchBannerEl.innerHTML =
+        `<span style="color:#5efce8">YOU: ${snapshot.playerScore}</span>` +
+        ` <span style="color:#94a3b8;">· Leader:</span> ` +
+        `<span style="color:#ffd166">${snapshot.leaderName} (${snapshot.leaderScore}/${m.scoreLimit})</span>` +
+        ` <span style="color:#64748b;margin-left:8px;font-size:11px;">${mins}:${secs}</span>`;
+    } else {
+      this.matchBannerEl.innerHTML =
+        `Bot Practice · <span style="color:#ffd166">Shatters: ${snapshot.playerScore}</span>` +
+        ` <span style="color:#64748b;margin-left:8px;font-size:11px;">${mins}:${secs}</span>`;
+    }
+
+    this.scoreboardOverlay.classList.toggle('active', showTabScoreboard);
+    if (showTabScoreboard) {
+      this.scoreboardBodyEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:16px;color:#ffd166;">${m.name} — Village Square</strong>
+          <span style="font-size:12px;color:#94a3b8;">${mins}:${secs}</span>
+        </div>
+        ${this.buildScoreboardTableHtml(snapshot)}
+      `;
+    }
+  }
+
+  private buildScoreboardTableHtml(snapshot: MatchSnapshot): string {
+    const renderRows = (rows: CombatantStats[]) =>
+      rows
+        .map((r) => {
+          const teamTag =
+            r.team === 'glass'
+              ? `<span style="color:${TEAM_STYLES.glass.color};font-weight:800;">GLASS</span>`
+              : r.team === 'plastic'
+              ? `<span style="color:${TEAM_STYLES.plastic.color};font-weight:800;">PLASTIC</span>`
+              : '—';
+          return `
+            <tr class="${r.isPlayer ? 'me' : ''}">
+              <td>${r.name}${r.isPlayer ? ' (You)' : ''}</td>
+              <td>${CHARACTERS[r.characterId].name}</td>
+              ${snapshot.mode.teamBased ? `<td>${teamTag}</td>` : ''}
+              <td style="color:#ffd166;font-weight:800;">${r.shatters}</td>
+              <td>${r.capShots}</td>
+              <td style="color:#94a3b8;">${r.deaths}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+    return `
+      <table class="ss-sb-table">
+        <thead>
+          <tr>
+            <th>Bottle</th>
+            <th>Character</th>
+            ${snapshot.mode.teamBased ? '<th>Team</th>' : ''}
+            <th>Shatters</th>
+            <th>Cap Shots</th>
+            <th>Deaths</th>
+          </tr>
+        </thead>
+        <tbody>${renderRows(snapshot.rows)}</tbody>
+      </table>
+    `;
   }
 
   public updatePlayerCracks(cracks: number, isHealing: boolean): void {
@@ -775,11 +926,8 @@ export class HudOverlay {
     for (let i = 0; i < limit; i++) {
       const seg = document.createElement('div');
       seg.className = 'ss-crack-seg';
-      if (i >= intact) {
-        seg.classList.add('cracked');
-      } else if (intact === 1) {
-        seg.classList.add('warning');
-      }
+      if (i >= intact) seg.classList.add('cracked');
+      else if (intact === 1) seg.classList.add('warning');
       this.crackSegsEl.appendChild(seg);
     }
 
@@ -812,8 +960,7 @@ export class HudOverlay {
     } else {
       this.abilityStateEl.textContent = `${state.cooldownRemaining.toFixed(1)}s`;
       this.abilityStateEl.style.color = '#94a3b8';
-      const pct = Math.max(0, Math.min(100, (1 - state.cooldownRemaining / state.cooldownTotal) * 100));
-      this.abilityBarEl.style.width = `${pct}%`;
+      this.abilityBarEl.style.width = `${Math.max(0, Math.min(100, (1 - state.cooldownRemaining / state.cooldownTotal) * 100))}%`;
     }
 
     if (state.shieldCharges > 0) {
@@ -857,8 +1004,6 @@ export class HudOverlay {
     }, result.isCapShot ? 420 : 180);
 
     if (result.shattered) {
-      this.shattersCount++;
-      this.shatterScoreEl.textContent = String(this.shattersCount);
       this.pushKillFeed(`You shattered ${result.targetName}${result.isCapShot ? ' (CAP SHOT!)' : ''}`, result.isCapShot);
     }
   }
@@ -868,7 +1013,7 @@ export class HudOverlay {
     item.className = `ss-kf-item${highlight ? ' cap' : ''}`;
     item.textContent = text;
     this.killFeedEl.prepend(item);
-    while (this.killFeedEl.children.length > 4) this.killFeedEl.lastElementChild?.remove();
+    while (this.killFeedEl.children.length > 5) this.killFeedEl.lastElementChild?.remove();
     window.setTimeout(() => item.remove(), 4500);
   }
 

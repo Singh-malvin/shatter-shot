@@ -17,7 +17,7 @@
   - Varied 2–3 storey half-timbered houses (4 with enterable ground floors & balconies), St. Cork's Church & 27m Bell Tower sniper perch, 3 river bridges, windows, shutters, flower boxes, lamp posts, shop signs, washing lines, fences, ivy, boulders & grass
   - **Realistic glass bottle shaders** (clearcoat reflections + refraction on High), fullscreen loading screen, frozen static matrices, distance LOD prop culling, and **Low / Medium / High** graphics presets
 - [ ] **Phase 4 (Maps 2 & 3):** **Tavern Hill** *(golden-hour sunset)* and **Harbour Docks** *(lantern-lit night)*
-- [ ] **Phase 5:** Bot AI practice mode, Free-for-All (first to 25), and Team Deathmatch (Glass vs Plastic)
+- [x] **Phase 5:** Autonomous village-navigating AI bots (`BotController`), all 3 offline-playable modes (**Bot Practice**, **Free-for-All** first to 25, **4v4 Team Deathmatch: Glass vs Plastic** colour-coded first to 25), live Match Score HUD, hold-`Tab` Scoreboard, and slow-motion final shatter climax
 - [ ] **Phase 6:** Authoritative Colyseus multiplayer server & Render/Fly.io deployment
 - [ ] **Phase 7:** Full UI polish, minimap, Tab scoreboard, audio polish & final 60 FPS pass
 
@@ -38,8 +38,9 @@
 | `E` | Character Special Ability (`Shake Up`, `Uncork`, `Spicy Trail`, `Pasteurize`, `Cloud`, `Radar Note`) |
 | `1` – `6` | Hot-swap between all 6 bottle characters live |
 | `V` | Toggle 1st-Person / 3rd-Person bottle view |
+| `Tab` | Hold to view live Scoreboard (Shatters, Cap Shots, Deaths, Teams) |
 | `H` | Self-test taking a crack (inspect HUD cracks, 5s auto-heal & 3s crate respawn) |
-| `Esc` | Open Character Select & Low/Medium/High Graphics menu |
+| `Esc` | Open Mode Select, Character Select & Low/Medium/High Graphics menu |
 
 ---
 

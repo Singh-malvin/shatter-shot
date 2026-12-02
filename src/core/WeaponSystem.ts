@@ -10,6 +10,7 @@
 
 import { Camera, Matrix, Ray, Scene, Vector3 } from '@babylonjs/core';
 import { CharacterConfig } from '../config/characters';
+import { TeamId } from '../config/gameModes';
 import { BottleEntity, HitResult } from '../characters/BottleEntity';
 import { BottleViewModel } from '../characters/BottleViewModel';
 import { ShatterSystem } from '../effects/ShatterSystem';
@@ -86,7 +87,13 @@ export class WeaponSystem {
     };
   }
 
-  public update(dt: number, wantsToFire: boolean, canFire: boolean, targets: Map<string, BottleEntity>): AmmoState {
+  public update(
+    dt: number,
+    wantsToFire: boolean,
+    canFire: boolean,
+    targets: Map<string, BottleEntity>,
+    playerTeam: TeamId
+  ): AmmoState {
     if (this.fireCooldown > 0) {
       this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     }
@@ -107,14 +114,14 @@ export class WeaponSystem {
       if (this.ammo <= 0) {
         this.startReload();
       } else {
-        this.fireShot(targets);
+        this.fireShot(targets, playerTeam);
       }
     }
 
     return this.getAmmoState();
   }
 
-  private fireShot(targets: Map<string, BottleEntity>): void {
+  private fireShot(targets: Map<string, BottleEntity>, playerTeam: TeamId): void {
     this.ammo--;
     this.fireCooldown = 1 / this.config.fireRate;
     this.sound.playWeaponShot(this.config.weaponStyle);
@@ -168,29 +175,29 @@ export class WeaponSystem {
       }
     }
 
-    // Apply direct hit damage
+    // Apply direct hit damage (friendly fire disabled in TDM!)
     for (const [bottleId, info] of hitTargets) {
       const target = targets.get(bottleId);
-      if (!target) continue;
+      if (!target || !target.isHostileTo(playerTeam)) continue;
 
       let baseCracks = this.config.damagePerHit;
       if (this.config.heavyCloseRangeMeters !== undefined && info.dist > this.config.heavyCloseRangeMeters) {
         baseCracks = 1;
       }
 
-      const result = target.applyHit(baseCracks, info.isCap, info.dir);
+      const result = target.applyHit(baseCracks, info.isCap, 'player', info.dir);
       if (result) {
         this.emitHitFeedback(result);
       }
     }
 
-    // Milk Bottle Heavy Splash Cannon area splash (1 crack to nearby bottles not hit directly)
+    // Milk Bottle Heavy Splash Cannon area splash (1 crack to nearby hostile bottles)
     if (this.config.splashRadius && splashImpactPoint) {
       for (const [bottleId, target] of targets) {
-        if (hitTargets.has(bottleId) || !target.alive) continue;
+        if (hitTargets.has(bottleId) || !target.alive || !target.isHostileTo(playerTeam)) continue;
         const center = target.getPosition().add(new Vector3(0, 0.85, 0));
         if (Vector3.Distance(center, splashImpactPoint) <= this.config.splashRadius) {
-          const result = target.applyHit(1, false, center.subtract(splashImpactPoint).normalize());
+          const result = target.applyHit(1, false, 'player', center.subtract(splashImpactPoint).normalize());
           if (result) {
             this.emitHitFeedback(result);
           }

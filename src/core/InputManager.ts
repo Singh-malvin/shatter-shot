@@ -52,6 +52,10 @@ export class InputManager {
     return this.pointerLocked && this.aiming;
   }
 
+  public isScoreboardHeld(): boolean {
+    return this.keysDown.has('Tab');
+  }
+
   public getMoveAxes(): { x: number; z: number } {
     const forward = (this.keysDown.has('KeyW') ? 1 : 0) - (this.keysDown.has('KeyS') ? 1 : 0);
     const strafe = (this.keysDown.has('KeyD') ? 1 : 0) - (this.keysDown.has('KeyA') ? 1 : 0);
