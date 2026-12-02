@@ -1,11 +1,12 @@
 /**
- * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Phase 3).
+ * Core Babylon.js + Havok Game Engine bootstrap for Shatter Shot (Village Square v2 PBR Edition).
  *
  * Orchestrates:
- *  - Village Square Draco greybox map
- *  - All 6 distinct playable bottle characters (live switching via menu or keys 1-6)
- *  - All 6 signature weapons & E special abilities
- *  - Full 6-bottle practice cast patrolling Village Square so every silhouette is readable at a glance
+ *  - Fullscreen loading screen with live download progress
+ *  - Realistic 280m x 240m Village Square (Poly Haven CC0 PBR textures, Draco GLB)
+ *  - Poly Haven `sunflowers_puresky` sky dome, warm directional sun shadows & distance fog
+ *  - Low / Medium / High graphics quality presets + 10Hz distance LOD prop culling for 60 FPS
+ *  - All 6 stylized glass-refraction bottle characters, distinct weapons & E special abilities
  */
 
 import {
@@ -15,6 +16,8 @@ import {
   Engine,
   HavokPlugin,
   HemisphericLight,
+  PBRMaterial,
+  PhotoDome,
   Ray,
   Scene,
   ShadowGenerator,
@@ -22,6 +25,12 @@ import {
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
 import { CHARACTERS, CharacterId, DAMAGE_RULES, DEFAULT_CHARACTER_ID } from '../config/characters';
+import {
+  GRAPHICS_PRESETS,
+  GraphicsQuality,
+  loadSavedGraphicsQuality,
+  saveGraphicsQuality,
+} from '../config/graphics';
 import { getNetworkConfig } from '../config/network';
 import { InputManager } from './InputManager';
 import { FirstPersonController } from './FirstPersonController';
@@ -45,7 +54,9 @@ export class GameEngine {
   private readonly shatterSystem: ShatterSystem;
   private readonly hud: HudOverlay;
 
+  private sunLight: DirectionalLight | null = null;
   private shadowGenerator: ShadowGenerator | null = null;
+  private skyDome: PhotoDome | null = null;
   private loadedMap: LoadedMap | null = null;
   private controller: FirstPersonController | null = null;
   private weapon: WeaponSystem | null = null;
@@ -53,6 +64,7 @@ export class GameEngine {
   private readonly targets = new Map<string, BottleEntity>();
 
   private activeCharId: CharacterId = DEFAULT_CHARACTER_ID;
+  private graphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
   private switchingChar = false;
   private playerCracks = 0;
   private playerAlive = true;
@@ -72,8 +84,13 @@ export class GameEngine {
     });
 
     this.scene = new Scene(this.engine);
-    this.scene.clearColor = new Color4(0.54, 0.80, 0.98, 1.0);
+    this.scene.clearColor = new Color4(0.64, 0.80, 0.94, 1.0);
     this.scene.ambientColor = new Color3(0.28, 0.27, 0.25);
+
+    // Subtle warm sunlit atmospheric fog in the distance for depth & realism
+    this.scene.fogMode = Scene.FOGMODE_EXP2;
+    this.scene.fogColor = new Color3(0.78, 0.85, 0.90);
+    this.scene.fogDensity = GRAPHICS_PRESETS[this.graphicsQuality].fogDensity;
 
     this.input = new InputManager(canvas);
     this.sound = new SoundFX();
@@ -82,7 +99,7 @@ export class GameEngine {
 
     const character = CHARACTERS[this.activeCharId];
     const netConfig = getNetworkConfig();
-    this.hud = new HudOverlay(this.uiRoot, character, netConfig.offlineOnly);
+    this.hud = new HudOverlay(this.uiRoot, character, netConfig.offlineOnly, this.graphicsQuality);
 
     this.hud.onPlayClick = () => {
       this.sound.unlock();
@@ -90,6 +107,9 @@ export class GameEngine {
     };
     this.hud.onSelectCharacter = (id) => {
       void this.switchCharacter(id);
+    };
+    this.hud.onSelectGraphics = (quality) => {
+      this.applyGraphicsQuality(quality);
     };
     this.input.onPointerLockChange = (locked) => {
       this.hud.setPointerLocked(locked);
@@ -115,35 +135,59 @@ export class GameEngine {
   }
 
   public async start(): Promise<void> {
-    // 1. Warm daytime village sunlight
-    const hemi = new HemisphericLight('VillageSkyLight', new Vector3(0.15, 1, 0.1), this.scene);
-    hemi.intensity = 0.85;
-    hemi.diffuse = new Color3(1.0, 0.98, 0.93);
-    hemi.groundColor = new Color3(0.42, 0.38, 0.32);
+    this.hud.setLoadingProgress(0.08, 'Setting up sunlit village sky & lighting...');
 
-    const sun = new DirectionalLight('VillageSun', new Vector3(-0.45, -0.82, 0.35), this.scene);
-    sun.position = new Vector3(28, 42, -22);
-    sun.diffuse = new Color3(1.0, 0.94, 0.82);
-    sun.intensity = 1.2;
+    // 1. Realistic Poly Haven Sky Dome (`sunflowers_puresky.jpg`, CC0) + warm daylight sun
+    this.skyDome = new PhotoDome(
+      'VillageSkyDome',
+      `${import.meta.env.BASE_URL}assets/sky/sunflowers_puresky.jpg`,
+      { resolution: 24, size: 650 },
+      this.scene
+    );
+    this.skyDome.mesh.isPickable = false;
+    this.skyDome.mesh.applyFog = false;
 
-    this.shadowGenerator = new ShadowGenerator(1024, sun);
+    const hemi = new HemisphericLight('VillageSkyLight', new Vector3(0.18, 1, 0.14), this.scene);
+    hemi.intensity = 0.92;
+    hemi.diffuse = new Color3(1.0, 0.97, 0.90);
+    hemi.groundColor = new Color3(0.40, 0.36, 0.30);
+
+    this.sunLight = new DirectionalLight('VillageSun', new Vector3(-0.42, -0.78, 0.38), this.scene);
+    this.sunLight.position = new Vector3(70, 120, -65);
+    this.sunLight.diffuse = new Color3(1.0, 0.93, 0.78);
+    this.sunLight.intensity = 1.45;
+    this.sunLight.shadowMinZ = 10;
+    this.sunLight.shadowMaxZ = 340;
+
+    const preset = GRAPHICS_PRESETS[this.graphicsQuality];
+    this.shadowGenerator = new ShadowGenerator(preset.shadowMapSize, this.sunLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
 
     // 2. Initialize Havok WASM Physics
+    this.hud.setLoadingProgress(0.18, 'Initializing Havok 3D Physics WASM...');
     const havokInstance = await HavokPhysics({
       locateFile: (file: string) => `${import.meta.env.BASE_URL}wasm/${file}`,
     });
     const havokPlugin = new HavokPlugin(true, havokInstance);
     this.scene.enablePhysics(new Vector3(0, -24, 0), havokPlugin);
 
-    // 3. Load Village Square Greybox (Draco GLB) & Shattered template
+    // 3. Load Detailed Realistic Village Square v2 (Draco GLB) with live progress bar!
+    this.hud.setLoadingProgress(0.24, 'Downloading Village Square (PBR + Draco)...');
     const [map] = await Promise.all([
-      loadArenaMap(this.scene, 'assets/models/maps/village_square_greybox.glb', this.shadowGenerator),
+      loadArenaMap(
+        this.scene,
+        'assets/models/maps/village_square.glb',
+        this.shadowGenerator,
+        (frac) => {
+          this.hud.setLoadingProgress(0.24 + frac * 0.56, `Loading Village Square... ${Math.round(frac * 100)}%`);
+        }
+      ),
       this.shatterSystem.preloadTemplates(),
     ]);
     this.loadedMap = map;
 
-    // 4. Spawn Player Controller
+    // 4. Spawn Player Controller at South Hamlet Gate Spawn facing straight down Main Cobble Avenue
+    this.hud.setLoadingProgress(0.84, 'Spawning bottle characters...');
     const character = CHARACTERS[this.activeCharId];
     const primarySpawn = map.spawns[0];
     this.controller = new FirstPersonController(
@@ -167,9 +211,7 @@ export class GameEngine {
       this.sound,
       character
     );
-    this.weapon.onFired = (strength) => {
-      this.controller?.addScreenShake(0.012 * strength);
-    };
+    this.weapon.onFired = (strength) => this.controller?.addScreenShake(0.012 * strength);
     this.weapon.onHit = (result) => {
       this.hud.showHitFeedback(result);
       if (result.shattered) this.controller?.addScreenShake(0.045);
@@ -187,48 +229,56 @@ export class GameEngine {
     this.abilities.onStatusToast = (msg) => this.hud.showToast(msg);
     this.abilities.onAbilityHit = (res) => this.hud.showHitFeedback(res);
 
-    // 6. Spawn all 6 distinct Bottle Characters across Village Square so players can
-    //    test fighting every silhouette, crack limit (2/3/4), and height!
-    const targetSpecs: { id: string; charId: CharacterId; name: string; patrol: TargetPatrolConfig }[] = [
+    // 6. Spawn all 6 stylized glass-refraction Bottle Characters across Village Square v2!
+    //    (Note: Blender (x, y) -> Babylon (-x, -z) via glTF __root__; spawn raycast snaps each onto exact terrain height!)
+    const targetSpecs: { id: string; charId: CharacterId; name: string; x: number; z: number; yOverride?: number; axis: Vector3; amp: number; spd: number; fires?: boolean }[] = [
+      {
+        id: 'target_soda_southave',
+        charId: 'soda',
+        name: 'Soda Gatekeeper (3)',
+        x: 2.0, z: 86.0, axis: new Vector3(1, 0, 0), amp: 4.5, spd: 1.2,
+      },
       {
         id: 'target_milk_fountain',
         charId: 'milk',
-        name: 'Milk Tank (4 Cracks)',
-        patrol: { homePos: new Vector3(0, 0, 5.4), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 2.5, patrolSpeed: 0.85 },
+        name: 'Milk Tank (4)',
+        x: 0.0, z: 12.0, axis: new Vector3(1, 0, 0), amp: 5.0, spd: 0.85, fires: true,
       },
       {
-        id: 'target_soda_plaza',
-        charId: 'soda',
-        name: 'Soda Pop (3 Cracks)',
-        patrol: { homePos: new Vector3(0, 0, -5.8), patrolAxis: new Vector3(1, 0, 0), patrolAmplitude: 3.0, patrolSpeed: 1.3, firesBack: true },
-      },
-      {
-        id: 'target_hotsauce_stall',
+        id: 'target_hotsauce_bakery',
         charId: 'hot_sauce',
-        name: 'Hot Sauce (3 Cracks)',
-        patrol: { homePos: new Vector3(7.6, 0, 1.5), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.3, patrolSpeed: 1.25 },
+        name: 'Hot Sauce Brawler (3)',
+        x: 20.0, z: 36.0, axis: new Vector3(0, 0, 1), amp: 4.2, spd: 1.25,
       },
       {
-        id: 'target_message_well',
-        charId: 'message',
-        name: 'Message Scout (3 Cracks)',
-        patrol: { homePos: new Vector3(-16.5, 0, -4.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 2.5, patrolSpeed: 1.35, firesBack: true },
-      },
-      {
-        id: 'target_wine_tower',
+        id: 'target_wine_belltower',
         charId: 'wine',
-        name: 'Wine Sniper (2 Cracks)',
-        patrol: { homePos: new Vector3(21.6, 4.2, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 1.4, patrolSpeed: 0.85 },
+        name: 'Bell Tower Sniper (2)',
+        x: 54.5, z: -14.5, yOverride: 13.8, axis: new Vector3(0, 0, 1), amp: 2.0, spd: 0.8,
       },
       {
-        id: 'target_perfume_balcony',
+        id: 'target_perfume_bridge',
         charId: 'perfume',
-        name: 'Perfume Dash (2 Cracks)',
-        patrol: { homePos: new Vector3(-21.8, 2.6, 0.0), patrolAxis: new Vector3(0, 0, 1), patrolAmplitude: 3.6, patrolSpeed: 1.75 },
+        name: 'River Bridge Dash (2)',
+        x: -72.0, z: 0.0, yOverride: 0.7, axis: new Vector3(1, 0, 0), amp: 5.5, spd: 1.7,
+      },
+      {
+        id: 'target_message_north',
+        charId: 'message',
+        name: 'North Market Scout (3)',
+        x: -4.0, z: -38.0, axis: new Vector3(1, 0, 0), amp: 5.0, spd: 1.35, fires: true,
       },
     ];
 
     for (const spec of targetSpecs) {
+      const groundY = spec.yOverride !== undefined ? spec.yOverride : this.sampleTerrainY(spec.x, spec.z);
+      const patrol: TargetPatrolConfig = {
+        homePos: new Vector3(spec.x, groundY, spec.z),
+        patrolAxis: spec.axis,
+        patrolAmplitude: spec.amp,
+        patrolSpeed: spec.spd,
+        firesBack: spec.fires,
+      };
       const entity = await BottleEntity.create(
         spec.id,
         spec.name,
@@ -236,13 +286,18 @@ export class GameEngine {
         CHARACTERS[spec.charId],
         this.crackTextures,
         this.shatterSystem,
-        spec.patrol,
+        patrol,
         this.shadowGenerator
       );
       this.targets.set(spec.id, entity);
     }
 
-    // 7. Main 60 FPS Loop
+    // Apply initial graphics preset (Low / Medium / High)
+    this.applyGraphicsQuality(this.graphicsQuality);
+    this.hud.setLoadingProgress(1, 'Village Square ready!');
+    window.setTimeout(() => this.hud.hideLoadingScreen(), 220);
+
+    // 7. Main 60 FPS Loop with 10Hz LOD prop culling
     this.scene.onBeforeRenderObservable.add(() => {
       const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.05);
       this.elapsedSeconds += dt;
@@ -259,6 +314,10 @@ export class GameEngine {
           this.targets
         );
         const abilityState = this.abilities.update(dt, this.targets);
+
+        // Distance-cull tiny decorative props (grass tufts, ivy, flower boxes, distant window trim)
+        const cullDist = GRAPHICS_PRESETS[this.graphicsQuality].detailCullDistance;
+        this.loadedMap?.updateLodCulling(telemetry.position, cullDist);
 
         this.hud.updateTelemetry(this.engine.getFps(), telemetry);
         this.hud.updateAmmo(ammoState);
@@ -277,7 +336,34 @@ export class GameEngine {
     });
   }
 
-  /** Hot-swap the player's active bottle character cleanly (from menu or keys 1-6). */
+  private sampleTerrainY(x: number, z: number): number {
+    const ray = new Ray(new Vector3(x, 35, z), new Vector3(0, -1, 0), 60);
+    const hit = this.scene.pickWithRay(ray, (m) => Boolean(m.metadata?.isCollider));
+    return hit?.hit && hit.pickedPoint ? hit.pickedPoint.y : 0.2;
+  }
+
+  /** Dynamically applies Low / Medium / High performance & visual fidelity preset. */
+  public applyGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    saveGraphicsQuality(quality);
+    const preset = GRAPHICS_PRESETS[quality];
+
+    this.engine.setHardwareScalingLevel(preset.hardwareScaling);
+    this.scene.fogDensity = preset.fogDensity;
+    this.loadedMap?.setShadowsEnabled(preset.shadowsEnabled);
+    if (this.sunLight) {
+      this.sunLight.shadowEnabled = preset.shadowsEnabled;
+    }
+
+    // Toggle expensive glass refraction on High vs sleek glossy clearcoat glass on Low/Med
+    for (const mat of this.scene.materials) {
+      if (mat instanceof PBRMaterial && mat.name.includes('Glass')) {
+        mat.subSurface.isRefractionEnabled = preset.glassRefraction;
+      }
+    }
+    this.hud.showToast(`Graphics Quality: ${preset.label}`);
+  }
+
   public async switchCharacter(id: CharacterId): Promise<void> {
     if (id === this.activeCharId || this.switchingChar) return;
     this.switchingChar = true;
@@ -311,7 +397,6 @@ export class GameEngine {
 
   private handleIncomingPracticeShot(from: Vector3, playerEyePos: Vector3, attackerName: string): void {
     if (!this.playerAlive) return;
-    // Perfume's Cloud smoke screen blinds enemy line-of-sight!
     if (this.abilities?.isLineObscuredByCloud(from, playerEyePos)) return;
 
     const toPlayer = playerEyePos.subtract(from);
@@ -336,7 +421,6 @@ export class GameEngine {
 
   private applyPlayerCrack(amount: number, sourceName: string): void {
     if (!this.playerAlive) return;
-    // Milk Bottle's Pasteurize shield blocks up to 2 hits!
     if (this.abilities?.tryBlockIncomingHit()) {
       this.controller?.addScreenShake(0.025);
       return;
@@ -418,6 +502,7 @@ export class GameEngine {
     this.controller?.dispose();
     this.abilities?.dispose();
     this.loadedMap?.dispose();
+    this.skyDome?.dispose();
     for (const t of this.targets.values()) t.dispose();
     this.shatterSystem.dispose();
     this.crackTextures.dispose();

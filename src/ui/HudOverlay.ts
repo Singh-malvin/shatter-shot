@@ -10,6 +10,7 @@
  */
 
 import { CHARACTER_ORDER, CHARACTERS, CharacterConfig, CharacterId } from '../config/characters';
+import { GRAPHICS_PRESETS, GraphicsQuality } from '../config/graphics';
 import { PlayerTelemetry } from '../core/FirstPersonController';
 import { AmmoState } from '../core/WeaponSystem';
 import { HitResult } from '../characters/BottleEntity';
@@ -17,8 +18,12 @@ import { AbilityState } from '../characters/AbilitySystem';
 
 export class HudOverlay {
   private readonly root: HTMLElement;
+  private readonly loadingOverlay: HTMLDivElement;
+  private readonly loadingLabelEl: HTMLDivElement;
+  private readonly loadingFillEl: HTMLDivElement;
   private readonly startOverlay: HTMLDivElement;
   private readonly charGridEl: HTMLDivElement;
+  private readonly gfxBtnsEl: HTMLDivElement;
   private readonly playBtnEl: HTMLButtonElement;
   private readonly respawnOverlay: HTMLDivElement;
   private readonly respawnSecondsEl: HTMLSpanElement;
@@ -53,16 +58,24 @@ export class HudOverlay {
   private readonly shatterScoreEl: HTMLSpanElement;
 
   private character: CharacterConfig;
+  private graphicsQuality: GraphicsQuality;
   private hitMarkerTimeout: number | null = null;
   private toastTimeout: number | null = null;
   private shattersCount = 0;
 
   public onPlayClick?: () => void;
   public onSelectCharacter?: (id: CharacterId) => void;
+  public onSelectGraphics?: (quality: GraphicsQuality) => void;
 
-  constructor(container: HTMLElement, character: CharacterConfig, offlineOnly: boolean) {
+  constructor(
+    container: HTMLElement,
+    character: CharacterConfig,
+    offlineOnly: boolean,
+    initialGraphics: GraphicsQuality
+  ) {
     this.root = container;
     this.character = character;
+    this.graphicsQuality = initialGraphics;
     this.root.innerHTML = '';
 
     const style = document.createElement('style');
@@ -471,6 +484,63 @@ export class HudOverlay {
         transition: opacity 0.2s ease;
       }
       .ss-toast.visible { opacity: 1; }
+      .ss-loading {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at center, #1b2842 0%, #0b1120 100%);
+        z-index: 60;
+        pointer-events: auto;
+        transition: opacity 0.35s ease;
+      }
+      .ss-loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .ss-load-bar {
+        width: min(420px, 84vw);
+        height: 10px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+        margin-top: 16px;
+        border: 1px solid rgba(94, 252, 232, 0.35);
+      }
+      .ss-load-fill {
+        height: 100%;
+        width: 5%;
+        background: linear-gradient(90deg, #2ec4b6, #ffd166, #ff6b35);
+        transition: width 0.15s ease;
+      }
+      .ss-gfx-row {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-bottom: 14px;
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      .ss-gfx-btn {
+        padding: 5px 13px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(15, 23, 42, 0.75);
+        color: #cbd5e1;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.12s ease;
+      }
+      .ss-gfx-btn:hover { border-color: rgba(94, 252, 232, 0.6); }
+      .ss-gfx-btn.active {
+        background: #2ec4b6;
+        color: #07131f;
+        border-color: #5efce8;
+      }
     `;
     this.root.appendChild(style);
 
@@ -571,10 +641,14 @@ export class HudOverlay {
     this.startOverlay.className = 'ss-overlay';
     this.startOverlay.innerHTML = `
       <div class="ss-card">
-        <div class="ss-badge">Phase 3 · All 6 Bottle Characters & Special Abilities</div>
+        <div class="ss-badge">Village Square · Realistic PBR Edition (280m × 240m)</div>
         <div class="ss-title">SHATTER SHOT</div>
-        <div class="ss-subtitle">Pick your bottle below (or press <strong>1–6</strong> anytime in-game) and enter <strong>Village Square</strong>!</div>
+        <div class="ss-subtitle">Pick your bottle (or press <strong>1–6</strong> live) and battle across the Village Square, St. Cork's Church & River Bridge!</div>
         <div class="ss-char-grid" id="ss-char-grid"></div>
+        <div class="ss-gfx-row">
+          <span style="font-weight:700;color:#94a3b8;">Graphics Quality:</span>
+          <div id="ss-gfx-btns" style="display:flex;gap:6px;"></div>
+        </div>
         <button class="ss-play-btn" id="ss-play-btn">Play as ${character.name}</button>
         <div class="ss-controls-inline">
           <span><kbd>WASD</kbd>Move</span>
@@ -592,12 +666,52 @@ export class HudOverlay {
     `;
     this.root.appendChild(this.startOverlay);
 
+    // Fullscreen Loading Screen
+    this.loadingOverlay = document.createElement('div');
+    this.loadingOverlay.className = 'ss-loading';
+    this.loadingOverlay.innerHTML = `
+      <div class="ss-badge">Loading Realistic Village Square</div>
+      <div class="ss-title" style="font-size:42px;">SHATTER SHOT</div>
+      <div id="ss-load-label" style="color:#cbd5e1;font-size:14px;margin-top:6px;">Initializing Havok Physics...</div>
+      <div class="ss-load-bar"><div class="ss-load-fill" id="ss-load-fill"></div></div>
+    `;
+    this.root.appendChild(this.loadingOverlay);
+    this.loadingLabelEl = this.loadingOverlay.querySelector('#ss-load-label')!;
+    this.loadingFillEl = this.loadingOverlay.querySelector('#ss-load-fill')!;
+
     this.charGridEl = this.startOverlay.querySelector('#ss-char-grid')!;
+    this.gfxBtnsEl = this.startOverlay.querySelector('#ss-gfx-btns')!;
     this.playBtnEl = this.startOverlay.querySelector('#ss-play-btn')!;
     this.playBtnEl.addEventListener('click', () => this.onPlayClick?.());
 
     this.renderCharacterGrid();
+    this.renderGraphicsButtons();
     this.updatePlayerCracks(0, false);
+  }
+
+  private renderGraphicsButtons(): void {
+    this.gfxBtnsEl.innerHTML = '';
+    (['low', 'medium', 'high'] as GraphicsQuality[]).forEach((q) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ss-gfx-btn${q === this.graphicsQuality ? ' active' : ''}`;
+      btn.textContent = GRAPHICS_PRESETS[q].label;
+      btn.addEventListener('click', () => {
+        this.graphicsQuality = q;
+        this.renderGraphicsButtons();
+        this.onSelectGraphics?.(q);
+      });
+      this.gfxBtnsEl.appendChild(btn);
+    });
+  }
+
+  public setLoadingProgress(fraction: number, label: string): void {
+    this.loadingFillEl.style.width = `${Math.max(4, Math.min(100, Math.round(fraction * 100)))}%`;
+    this.loadingLabelEl.textContent = label;
+  }
+
+  public hideLoadingScreen(): void {
+    this.loadingOverlay.classList.add('hidden');
   }
 
   private renderCharacterGrid(): void {

@@ -63,6 +63,25 @@ export async function loadBottleModel(
     } else {
       mesh.metadata = { ...(mesh.metadata ?? {}), hitbox: 'body', characterId: config.id };
     }
+
+    // Upgrade Bottle_Glass material to realistic glossy glass (clearcoat reflections + refraction)
+    // so stylized bottles stand out crisply against the realistic village!
+    if (mesh.name.includes('Glass') && mesh.material instanceof PBRMaterial) {
+      const mat = mesh.material;
+      mat.roughness = 0.06;
+      mat.metallic = 0.05;
+      mat.alpha = 0.42;
+      mat.indexOfRefraction = 1.52;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 1.0;
+      mat.clearCoat.roughness = 0.04;
+      mat.clearCoat.indexOfRefraction = 1.52;
+      mat.subSurface.isRefractionEnabled = true;
+      mat.subSurface.indexOfRefraction = 1.52;
+      mat.subSurface.refractionIntensity = 0.72;
+      mat.subSurface.tintColor = Color3.FromHexString(config.glassColor);
+    }
+
     if (shadowGenerator && !mesh.name.includes('Glass')) {
       shadowGenerator.addShadowCaster(mesh, false);
     }

@@ -96,11 +96,11 @@ export class FirstPersonController {
     this.physicsAggregate.body.setLinearDamping(0);
     this.physicsAggregate.body.setAngularDamping(0);
 
-    // 2. FPS camera (driven cleanly by InputManager pointer lock)
+    // 2. FPS camera (driven cleanly by InputManager pointer lock; maxZ=700 covers 280m village + sky dome)
     this.camera = new UniversalCamera('PlayerCamera', this.colliderMesh.position.clone(), scene);
     this.camera.minZ = 0.08;
-    this.camera.maxZ = 300;
-    this.camera.fov = 1.15; // ~66 deg vertical FOV (~98 deg horizontal on 16:9)
+    this.camera.maxZ = 750;
+    this.camera.fov = this.baseFov; // ~66 deg vertical FOV (~98 deg horizontal on 16:9)
     this.camera.inputs.clear(); // Custom pointer-lock mouse handling in InputManager
     scene.activeCamera = this.camera;
 
@@ -276,9 +276,9 @@ export class FirstPersonController {
 
     this.physicsAggregate.body.setLinearVelocity(new Vector3(nextVx, nextVy, nextVz));
 
-    // Respawn safety net if somehow pushed below arena
-    if (this.colliderMesh.position.y < -15) {
-      this.teleport(new Vector3(0, 2, -14), 0);
+    // Respawn safety net if somehow pushed below river/terrain
+    if (this.colliderMesh.position.y < -18) {
+      this.teleport(new Vector3(0, 3.5, 118), Math.PI);
     }
 
     // 5. Camera & bottle body positioning

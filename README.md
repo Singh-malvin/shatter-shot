@@ -1,6 +1,6 @@
 # Shatter Shot
 
-> A fast, cartoonish browser-based multiplayer FPS where every player is a glass bottle with googly eyes, little arms, and an explosive temper — set in a cosy, bottle-scale storybook village!
+> A fast, cartoonish browser-based multiplayer FPS where every player is a stylized glass bottle with realistic refraction, googly eyes, and little arms — battling across sprawling, realistic European village maps!
 
 **Live Playable Build:** https://singh-malvin.github.io/shatter-shot/
 
@@ -8,17 +8,18 @@
 
 ## Roadmap & Progress
 
-- [x] **Phase 1:** GitHub repo, Vite + TypeScript + Babylon.js 8 + Havok WASM setup, GitHub Actions Pages CI/CD, Soda Bottle `.glb`, first-person controller
-- [x] **Phase 2:** **Village Square** Draco greybox map (fountain, bell tower, shops, market stalls, east balcony), shooting & reloading, crack damage + cap shots (+1 bonus crack), 5s/2s crack healing, leaking liquid drips, Havok glass-shard shatter physics (`soda_bottle_shattered.glb`), liquid splash decals, wooden crate respawns, and procedural Web Audio glass SFX
+- [x] **Phase 1:** GitHub repo, Vite + TypeScript + Babylon.js 8 + Havok WASM setup, GitHub Actions Pages CI/CD, first-person movement
+- [x] **Phase 2:** Shooting & reloading, crack damage + Cap Shots (+1 bonus crack), 5s/2s crack healing, leaking liquid drips, Havok glass-shard shatter physics (`soda_bottle_shattered.glb`), liquid splash decals, wooden crate respawns, and procedural Web Audio SFX
 - [x] **Phase 3:** All 6 bottle characters (`Soda`, `Wine`, `Hot Sauce`, `Milk`, `Perfume`, `Message in a Bottle`) modeled & Draco-exported via live Blender MCP (`29–33 KB` each), distinct first-person weapons, character selector (`1–6` hot-swap), and all 6 special `E` abilities (`Shake Up`, `Uncork`, `Spicy Trail`, `Pasteurize`, `Cloud`, `Radar Note`)
-- [ ] **Phase 4:** Detailed storybook village maps (after greybox approvals):
-  1. **Village Square** *(warm daytime)* — central fountain plaza, cork-roofed shops, alleys & bell tower
-  2. **Tavern Hill** *(golden-hour sunset)* — hilltop tavern, brewery, underground cellars & vineyard terraces
-  3. **Harbour Docks** *(lantern-lit night)* — fishing piers, boats, lighthouse & warehouses
-  4. *(Optional bonus)* **Windmill Farm** — barn, windmill & flanking crop rows
+- [x] **Phase 4 (Map 1 — Village Square v2 Realistic PBR Edition):**
+  - Expanded **4× larger** (`~280m × 240m`, ~45–55s spawn-to-spawn bottle run) with natural forested hills, fields, and eastern river (zero box walls)
+  - Full **Poly Haven CC0 PBR** textures (2K cobblestones, weathered stone, leafy grass; 1K clay roof tiles, roof slates, weathered timber planks, plaster walls, dirt, moss, bark) + `sunflowers_puresky` HDRI sky dome + sunlit distance fog
+  - Varied 2–3 storey half-timbered houses (4 with enterable ground floors & balconies), St. Cork's Church & 27m Bell Tower sniper perch, 3 river bridges, windows, shutters, flower boxes, lamp posts, shop signs, washing lines, fences, ivy, boulders & grass
+  - **Realistic glass bottle shaders** (clearcoat reflections + refraction on High), fullscreen loading screen, frozen static matrices, distance LOD prop culling, and **Low / Medium / High** graphics presets
+- [ ] **Phase 4 (Maps 2 & 3):** **Tavern Hill** *(golden-hour sunset)* and **Harbour Docks** *(lantern-lit night)*
 - [ ] **Phase 5:** Bot AI practice mode, Free-for-All (first to 25), and Team Deathmatch (Glass vs Plastic)
 - [ ] **Phase 6:** Authoritative Colyseus multiplayer server & Render/Fly.io deployment
-- [ ] **Phase 7:** Character select menu with 3D previews, minimap, scoreboard, audio polish & 60 FPS tuning
+- [ ] **Phase 7:** Full UI polish, minimap, Tab scoreboard, audio polish & final 60 FPS pass
 
 ---
 
@@ -26,7 +27,7 @@
 
 | Key | Action |
 | --- | --- |
-| Click Canvas | Lock mouse pointer & unlock Web Audio |
+| Click Play | Lock mouse pointer & unlock Web Audio |
 | `W` `A` `S` `D` | Move |
 | `Mouse` | Aim / Look |
 | `Left Click` | Shoot character weapon (aim for the **Cap** for +1 bonus crack!) |
@@ -38,16 +39,7 @@
 | `1` – `6` | Hot-swap between all 6 bottle characters live |
 | `V` | Toggle 1st-Person / 3rd-Person bottle view |
 | `H` | Self-test taking a crack (inspect HUD cracks, 5s auto-heal & 3s crate respawn) |
-| `Esc` | Release pointer lock |
-
----
-
-## Damage & Crack Rules
-
-- **Normal body hit:** `+1` crack (`+2` for heavy weapons)
-- **Cap shot (neck/cap headshot):** `+1` extra crack + distinct high glass *PING!*
-- **Healing:** avoid damage for **5 seconds** to mend **1 crack every 2 seconds**
-- **Shatter & Respawn:** reaching the bottle's crack limit shatters it into Havok physics glass shards + a liquid splash decal; a fresh bottle drops in from a spawn crate after **3 seconds**.
+| `Esc` | Open Character Select & Low/Medium/High Graphics menu |
 
 ---
 
@@ -73,14 +65,31 @@ See [`server/README.md`](./server/README.md) for local run and Render / Fly.io d
 
 ---
 
-## Asset & Sound Sources
+## Asset & Sound Sources (All Original or CC0)
 
-- **3D Models:** Original low-poly stylized `.glb` models authored and exported via Blender 5.3 (`blender/scripts/`) with Draco compression:
-  - `public/assets/models/characters/soda_bottle.glb`
-  - `public/assets/models/characters/soda_bottle_shattered.glb`
-  - `public/assets/models/maps/village_square_greybox.glb`
-- **Audio:** 100% original procedural sound synthesis via the Web Audio API (`src/effects/SoundFX.ts`).
-- **Textures:** Original procedural canvas crack & liquid splash textures (`src/effects/CrackTextureFactory.ts`, `src/effects/ShatterSystem.ts`).
+### Original 3D Models (Authored & Draco-Exported via Blender 5.3 MCP)
+- `public/assets/models/maps/village_square.glb` (`25.0 MB` Draco-compressed with embedded PBR maps & separate `COL_*` collision meshes)
+- `public/assets/models/characters/soda_bottle.glb` (`33 KB`), `wine_bottle.glb` (`31 KB`), `hot_sauce_bottle.glb` (`30 KB`), `milk_bottle.glb` (`29 KB`), `perfume_bottle.glb` (`30 KB`), `message_bottle.glb` (`29 KB`)
+- `public/assets/models/characters/soda_bottle_shattered.glb` (`22 KB`)
+
+### Poly Haven Textures & HDRI Sky (All **CC0 1.0 Public Domain** — https://polyhaven.com/license)
+| Surface / Role | Poly Haven Asset | Resolution | Source URL | License |
+| --- | --- | --- | --- | --- |
+| Cobblestone Streets & Plaza | Cobblestone Pavement (`cobblestone_pavement`) | 2K diffuse / 1K nor & rough | https://polyhaven.com/a/cobblestone_pavement | CC0 1.0 |
+| Weathered Stone Walls, Church & Bridge | Stone Wall (`stone_wall`) | 2K diffuse / 1K nor & rough | https://polyhaven.com/a/stone_wall | CC0 1.0 |
+| Terracotta Roof Tiles | Clay Roof Tiles 02 (`clay_roof_tiles_02`) | 1K | https://polyhaven.com/a/clay_roof_tiles_02 | CC0 1.0 |
+| Church & Townhouse Slate Roofs | Roof Slates 03 (`roof_slates_03`) | 1K | https://polyhaven.com/a/roof_slates_03 | CC0 1.0 |
+| Aged Timber Beams, Carts, Crates & Barrels | Weathered Brown Planks (`weathered_brown_planks`) | 1K | https://polyhaven.com/a/weathered_brown_planks | CC0 1.0 |
+| Village Townhouse Plaster Walls | Plastered Wall (`plastered_wall`) | 1K | https://polyhaven.com/a/plastered_wall | CC0 1.0 |
+| Meadow Terrain & Hills | Leafy Grass (`leafy_grass`) | 2K diffuse / 1K nor & rough | https://polyhaven.com/a/leafy_grass | CC0 1.0 |
+| Forest Alleys & Dirt Paths | Brown Mud Leaves 01 (`brown_mud_leaves_01`) | 1K | https://polyhaven.com/a/brown_mud_leaves_01 | CC0 1.0 |
+| Climbing Ivy & Mossy Foliage | Moss Wood (`moss_wood`) | 1K | https://polyhaven.com/a/moss_wood | CC0 1.0 |
+| Forest Tree Trunks | Bark Brown 02 (`bark_brown_02`) | 1K | https://polyhaven.com/a/bark_brown_02 | CC0 1.0 |
+| Warm Daytime Sky Dome & Blender HDRI | Sunflowers (Pure Sky) (`sunflowers_puresky`) | 2K (`218 KB` web JPG) | https://polyhaven.com/a/sunflowers_puresky | CC0 1.0 |
+
+### Procedural Audio & Dynamic Textures
+- **Audio:** 100% original procedural Web Audio API synthesis (`src/effects/SoundFX.ts`).
+- **Crack & Splash Overlays:** Original procedural HTML5 Canvas textures (`src/effects/CrackTextureFactory.ts`, `src/effects/ShatterSystem.ts`).
 
 ---
 

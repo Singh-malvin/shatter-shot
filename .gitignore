@@ -28,7 +28,9 @@ Thumbs.db
 *.swp
 *.swo
 
-# Blender backup / temp files
+# Blender backup / temp & raw downloaded texture cache
 *.blend1
 *.blend2
 *.blend@
+blender/assets/
+**/__pycache__/
