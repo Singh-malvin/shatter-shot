@@ -35,9 +35,9 @@ export class FirstPersonController {
   private readonly config: CharacterConfig;
 
   public readonly camera: UniversalCamera;
+  public readonly viewModel: BottleViewModel;
   private readonly colliderMesh: Mesh;
   private readonly physicsAggregate: PhysicsAggregate;
-  private readonly viewModel: BottleViewModel;
   private playerBodyModel: BottleModelInstance | null = null;
 
   // Player physical dimensions (1.7m tall bottle capsule)
@@ -58,6 +58,8 @@ export class FirstPersonController {
   private jumpBufferTimer = 0;
   private bobTimer = 0;
   private thirdPerson = false;
+  private shakeIntensity = 0;
+  private frozen = false;
 
   constructor(
     scene: Scene,
@@ -116,6 +118,26 @@ export class FirstPersonController {
     this.syncVisibility();
   }
 
+  public addScreenShake(amount: number): void {
+    this.shakeIntensity = Math.min(0.18, this.shakeIntensity + amount);
+  }
+
+  public setFrozen(frozen: boolean): void {
+    this.frozen = frozen;
+    if (frozen) {
+      this.physicsAggregate.body.setLinearVelocity(Vector3.Zero());
+      this.viewModel.setVisible(false);
+      this.playerBodyModel?.setVisible(false);
+    } else {
+      this.syncVisibility();
+    }
+  }
+
+  public getBasePosition(): Vector3 {
+    const p = this.colliderMesh.position;
+    return new Vector3(p.x, p.y - this.capsuleHeight * 0.5, p.z);
+  }
+
   public teleport(pos: Vector3, yaw: number): void {
     const safePos = pos.clone();
     safePos.y = Math.max(safePos.y, this.capsuleHeight * 0.5 + 0.1);
@@ -159,10 +181,27 @@ export class FirstPersonController {
   public update(dt: number): PlayerTelemetry {
     const clampedDt = Math.min(dt, 0.05);
 
+    if (this.frozen) {
+      this.input.consumeLookDelta();
+      this.input.consumeJumpPress();
+      return {
+        position: this.colliderMesh.position.clone(),
+        speed: 0,
+        grounded: this.isGrounded,
+        sprinting: false,
+        thirdPerson: this.thirdPerson,
+      };
+    }
+
     // 1. Mouse look (pointer lock)
     const { dx, dy } = this.input.consumeLookDelta();
     this.yaw += dx * this.mouseSensitivity;
     this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dy * this.mouseSensitivity));
+
+    // Decay screen shake smoothly
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - clampedDt * 0.65);
+    const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
+    const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
 
     // 2. Ground probe + coyote / jump-buffer timers
     this.isGrounded = this.checkGrounded();
@@ -241,10 +280,10 @@ export class FirstPersonController {
         -Math.cos(this.yaw) * Math.cos(this.pitch)
       );
       this.camera.position.copyFrom(eyePos).addInPlace(camBack.scale(3.6)).addInPlace(new Vector3(0, 0.55, 0));
-      this.camera.rotation.set(this.pitch + 0.08, this.yaw, 0);
+      this.camera.rotation.set(this.pitch + 0.08 + shakeY, this.yaw + shakeX, 0);
     } else {
       this.camera.position.copyFrom(eyePos);
-      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.camera.rotation.set(this.pitch + shakeY, this.yaw + shakeX, 0);
     }
 
     // Sync 3rd-person bottle body mesh with cute cartoon waddle

@@ -1,22 +1,18 @@
 /**
- * Bottle 3D character loader + first-person Soda Bottle viewmodel.
- *
- * - Loads our Blender-exported `soda_bottle.glb` for the player's world body
- *   (visible in 3rd-person inspection mode `V`) and for arena target standees.
- * - Builds a snappy, animated first-person viewmodel (right cartoon hand +
- *   fizzy bubble blaster nozzle) attached to the FPS camera with walk/sprint
- *   bobbing and jump inertia.
+ * Bottle 3D character loader + first-person Soda Bottle viewmodel with recoil & muzzle flash.
  */
 
 import {
   AbstractMesh,
   Camera,
   Color3,
+  Mesh,
   MeshBuilder,
   PBRMaterial,
   Scene,
   SceneLoader,
   ShadowGenerator,
+  StandardMaterial,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -47,7 +43,7 @@ export async function loadBottleModel(
 
   const gltfRoot = result.meshes[0];
   if (gltfRoot) {
-    // Keep gltfRoot's built-in handedness conversion intact; apply uniform scale via a clean pivot
+    // Preserve glTF right-handed conversion on gltfRoot; scale cleanly via intermediate pivot
     const pivot = new TransformNode(`${instanceName}_Pivot`, scene);
     pivot.parent = root;
     const s = config.silhouetteScale;
@@ -58,7 +54,6 @@ export async function loadBottleModel(
   for (const mesh of result.meshes) {
     if (mesh.name === '__root__') continue;
     mesh.receiveShadows = true;
-    // Tag cap vs body meshes so Phase 2 raycasts immediately know Cap Shots
     if (mesh.name.toLowerCase().includes('cap')) {
       mesh.metadata = { ...(mesh.metadata ?? {}), hitbox: 'cap', characterId: config.id };
     } else {
@@ -90,9 +85,16 @@ export async function loadBottleModel(
  */
 export class BottleViewModel {
   public readonly root: TransformNode;
+  private readonly muzzleNode: TransformNode;
+  private readonly muzzleFlash: Mesh;
   private readonly basePos = new Vector3(0.34, -0.32, 0.56);
+
   private bobPhase = 0;
   private airOffset = 0;
+  private recoilZ = 0;
+  private recoilPitch = 0;
+  private flashTimer = 0;
+  private reloadProgress = 0;
   private visible = true;
 
   constructor(scene: Scene, camera: Camera, config: CharacterConfig) {
@@ -107,7 +109,7 @@ export class BottleViewModel {
 
     const liquidMat = new PBRMaterial('VM_LiquidMat', scene);
     liquidMat.albedoColor = Color3.FromHexString(config.liquidColor);
-    liquidMat.emissiveColor = Color3.FromHexString(config.liquidColor).scale(0.35);
+    liquidMat.emissiveColor = Color3.FromHexString(config.liquidColor).scale(0.4);
     liquidMat.roughness = 0.25;
 
     const gloveMat = new PBRMaterial('VM_GloveMat', scene);
@@ -123,62 +125,99 @@ export class BottleViewModel {
     tipMat.albedoColor = new Color3(0.94, 0.16, 0.22);
     tipMat.roughness = 0.3;
 
-    // Cartoon teal forearm entering from bottom-right
+    const flashMat = new StandardMaterial('VM_FlashMat', scene);
+    flashMat.diffuseColor = Color3.FromHexString('#ffd166');
+    flashMat.emissiveColor = Color3.FromHexString(config.liquidColor);
+    flashMat.alpha = 0.9;
+
     const arm = MeshBuilder.CreateCylinder('VM_Arm', { diameter: 0.085, height: 0.34, tessellation: 14 }, scene);
     arm.material = glassMat;
     arm.position.set(0.05, -0.11, -0.14);
     arm.rotation.set(Math.PI / 2.3, -0.2, 0);
     arm.parent = this.root;
 
-    // White cartoon mitten gripping the fizz blaster
     const hand = MeshBuilder.CreateSphere('VM_Hand', { diameter: 0.125, segments: 12 }, scene);
     hand.material = gloveMat;
     hand.position.set(0.01, -0.04, 0.02);
     hand.parent = this.root;
 
-    // Brass fizz blaster barrel
     const barrel = MeshBuilder.CreateCylinder('VM_Barrel', { diameter: 0.082, height: 0.38, tessellation: 16 }, scene);
     barrel.material = brassMat;
     barrel.position.set(0.0, 0.01, 0.18);
     barrel.rotation.x = Math.PI / 2;
     barrel.parent = this.root;
 
-    // Red flared muzzle ring
     const muzzle = MeshBuilder.CreateCylinder('VM_Muzzle', { diameterTop: 0.125, diameterBottom: 0.095, height: 0.08, tessellation: 16 }, scene);
     muzzle.material = tipMat;
     muzzle.position.set(0.0, 0.01, 0.39);
     muzzle.rotation.x = Math.PI / 2;
     muzzle.parent = this.root;
 
-    // Glowing orange fizz canister mounted on top
     const tank = MeshBuilder.CreateCapsule('VM_FizzTank', { radius: 0.048, height: 0.19, tessellation: 12 }, scene);
     tank.material = liquidMat;
     tank.position.set(0.0, 0.085, 0.12);
     tank.rotation.x = Math.PI / 2;
     tank.parent = this.root;
 
-    // Ensure viewmodel never interferes with raycasts
+    this.muzzleNode = new TransformNode('VM_MuzzleTip', scene);
+    this.muzzleNode.parent = this.root;
+    this.muzzleNode.position.set(0.0, 0.01, 0.45);
+
+    this.muzzleFlash = MeshBuilder.CreateSphere('VM_MuzzleFlash', { diameter: 0.19, segments: 8 }, scene);
+    this.muzzleFlash.material = flashMat;
+    this.muzzleFlash.parent = this.muzzleNode;
+    this.muzzleFlash.isVisible = false;
+
     for (const child of this.root.getChildMeshes()) {
       child.isPickable = false;
-      child.renderingGroupId = 1; // Draw cleanly in front of close walls
+      child.renderingGroupId = 1;
     }
+  }
+
+  public kickRecoil(): void {
+    this.recoilZ = Math.min(0.11, this.recoilZ + 0.065);
+    this.recoilPitch = Math.min(0.24, this.recoilPitch + 0.12);
+    this.flashTimer = 0.055;
+    if (this.visible) {
+      this.muzzleFlash.isVisible = true;
+      const s = 0.85 + Math.random() * 0.45;
+      this.muzzleFlash.scaling.set(s, s, s * 1.4);
+    }
+  }
+
+  public setReloadProgress(progress: number): void {
+    this.reloadProgress = progress;
+  }
+
+  public getMuzzleWorldPosition(): Vector3 {
+    this.muzzleNode.computeWorldMatrix(true);
+    return this.muzzleNode.getAbsolutePosition().clone();
   }
 
   public setVisible(visible: boolean): void {
     this.visible = visible;
     for (const child of this.root.getChildMeshes()) {
-      child.isVisible = visible;
+      child.isVisible = visible && (child !== this.muzzleFlash || this.flashTimer > 0);
     }
   }
 
   public update(dt: number, horizontalSpeed: number, isGrounded: boolean, isSprinting: boolean, verticalVel: number): void {
+    if (this.flashTimer > 0) {
+      this.flashTimer -= dt;
+      if (this.flashTimer <= 0) {
+        this.muzzleFlash.isVisible = false;
+      }
+    }
+
+    this.recoilZ = Math.max(0, this.recoilZ - dt * 0.55);
+    this.recoilPitch = Math.max(0, this.recoilPitch - dt * 1.1);
+
     if (!this.visible) return;
 
     const speedRatio = Math.min(1, horizontalSpeed / 8.5);
     if (isGrounded && speedRatio > 0.08) {
       this.bobPhase += dt * (isSprinting ? 13.5 : 9.5);
     } else {
-      // Gently settle bob phase when idle
       this.bobPhase += dt * 1.8;
     }
 
@@ -186,19 +225,22 @@ export class BottleViewModel {
     const bobX = Math.cos(this.bobPhase) * bobAmp;
     const bobY = Math.abs(Math.sin(this.bobPhase)) * bobAmp * 1.15;
 
-    // Subtle dip/lift when jumping or falling
     const targetAirOffset = isGrounded ? 0 : Math.max(-0.06, Math.min(0.06, -verticalVel * 0.005));
     this.airOffset += (targetAirOffset - this.airOffset) * Math.min(1, dt * 12);
 
+    // Fun cartoon bottle-shake animation during reload
+    const reloadDip = this.reloadProgress > 0 ? Math.sin(this.reloadProgress * Math.PI) * 0.16 : 0;
+    const reloadShake = this.reloadProgress > 0 ? Math.sin(this.reloadProgress * Math.PI * 10) * 0.04 : 0;
+
     this.root.position.set(
-      this.basePos.x + bobX,
-      this.basePos.y - bobY + this.airOffset,
-      this.basePos.z
+      this.basePos.x + bobX + reloadShake,
+      this.basePos.y - bobY + this.airOffset - reloadDip,
+      this.basePos.z - this.recoilZ
     );
     this.root.rotation.set(
-      this.airOffset * 1.4,
+      this.airOffset * 1.4 - this.recoilPitch + reloadDip * 2.2,
       bobX * 0.6,
-      -bobX * 1.2
+      -bobX * 1.2 + reloadShake * 4.5
     );
   }
 

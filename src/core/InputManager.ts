@@ -1,14 +1,15 @@
 /**
  * Centralized keyboard + pointer-lock mouse input manager.
  *
- * Handles WASD movement, Space jump (with edge trigger), Shift sprint,
- * E ability, R reload, V camera inspect toggle, and raw pointer-lock mouse deltas.
+ * Handles WASD movement, Space jump, Shift sprint, Left-Click shooting,
+ * E ability, R reload, V camera toggle, H self-crack test, and raw pointer-lock look.
  */
 
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
   private readonly keysDown = new Set<string>();
   private jumpQueued = false;
+  private firing = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
   private pointerLocked = false;
@@ -17,6 +18,7 @@ export class InputManager {
   public onToggleCameraView?: () => void;
   public onAbilityKey?: () => void;
   public onReloadKey?: () => void;
+  public onTestDamageKey?: () => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -35,6 +37,10 @@ export class InputManager {
 
   public isKeyDown(code: string): boolean {
     return this.keysDown.has(code);
+  }
+
+  public isFiring(): boolean {
+    return this.pointerLocked && this.firing;
   }
 
   /** Normalized local-space movement axes: x = strafe (-1..1), z = forward (-1..1). */
@@ -69,7 +75,6 @@ export class InputManager {
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
-    // Prevent page scroll on gameplay keys
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }
@@ -81,6 +86,7 @@ export class InputManager {
       if (e.code === 'KeyV') this.onToggleCameraView?.();
       if (e.code === 'KeyE') this.onAbilityKey?.();
       if (e.code === 'KeyR') this.onReloadKey?.();
+      if (e.code === 'KeyH') this.onTestDamageKey?.();
     }
   };
 
@@ -88,14 +94,26 @@ export class InputManager {
     this.keysDown.delete(e.code);
   };
 
+  private readonly handleMouseDown = (e: MouseEvent): void => {
+    if (e.button === 0 && this.pointerLocked) {
+      this.firing = true;
+    }
+  };
+
+  private readonly handleMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.firing = false;
+    }
+  };
+
   private readonly handleBlur = (): void => {
     this.keysDown.clear();
     this.jumpQueued = false;
+    this.firing = false;
   };
 
   private readonly handleMouseMove = (e: MouseEvent): void => {
     if (!this.pointerLocked) return;
-    // Clamp extreme single-frame browser spikes when pointer lock first engages
     const dx = Math.max(-180, Math.min(180, e.movementX));
     const dy = Math.max(-180, Math.min(180, e.movementY));
     this.lookDeltaX += dx;
@@ -107,6 +125,7 @@ export class InputManager {
     if (!this.pointerLocked) {
       this.keysDown.clear();
       this.jumpQueued = false;
+      this.firing = false;
       this.lookDeltaX = 0;
       this.lookDeltaY = 0;
     }
@@ -116,6 +135,8 @@ export class InputManager {
   private bindEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mouseup', this.handleMouseUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousemove', this.handleMouseMove);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -124,6 +145,8 @@ export class InputManager {
   public dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousemove', this.handleMouseMove);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
