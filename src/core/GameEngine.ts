@@ -51,6 +51,9 @@ import { ShatterSystem } from '../effects/ShatterSystem';
 import { SoundFX } from '../effects/SoundFX';
 import { MultiplayerClient, NetPlayerState, WorldSnapshot } from '../networking/MultiplayerClient';
 import { HudOverlay } from '../ui/HudOverlay';
+import { MinimapBlip } from '../ui/Minimap';
+
+const STORAGE_SENS_KEY = 'shatter_shot_sens';
 
 const BOT_NAMES = [
   'FizzKid',
@@ -105,6 +108,7 @@ export class GameEngine {
   private activeModeId: GameModeId = 'tdm';
   private playerTeam: TeamId = 'glass';
   private graphicsQuality: GraphicsQuality = loadSavedGraphicsQuality();
+  private mouseSensitivity = 1.0;
   private switchingChar = false;
   private matchOverShown = false;
 
@@ -139,6 +143,16 @@ export class GameEngine {
     this.match = new MatchManager(this.activeModeId);
     this.net = new MultiplayerClient();
 
+    try {
+      const savedSens = window.localStorage.getItem(STORAGE_SENS_KEY);
+      if (savedSens !== null) {
+        const parsed = Number(savedSens);
+        if (Number.isFinite(parsed)) this.mouseSensitivity = Math.max(0.4, Math.min(2.2, parsed));
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     const character = CHARACTERS[this.activeCharId];
     const netConfig = getNetworkConfig();
     this.hud = new HudOverlay(
@@ -146,7 +160,12 @@ export class GameEngine {
       character,
       netConfig.serverUrl,
       this.activeModeId,
-      this.graphicsQuality
+      this.graphicsQuality,
+      {
+        volume: this.sound.getVolume(),
+        muted: this.sound.isMuted(),
+        sensitivity: this.mouseSensitivity,
+      }
     );
 
     this.bindUiCallbacks();
@@ -170,6 +189,21 @@ export class GameEngine {
     };
     this.hud.onSelectGraphics = (quality) => {
       this.applyGraphicsQuality(quality);
+    };
+    this.hud.onVolumeChange = (vol) => {
+      this.sound.setVolume(vol);
+    };
+    this.hud.onMuteToggle = (muted) => {
+      this.sound.setMuted(muted);
+    };
+    this.hud.onSensitivityChange = (mult) => {
+      this.mouseSensitivity = Math.max(0.4, Math.min(2.2, mult));
+      this.controller?.setMouseSensitivity(this.mouseSensitivity);
+      try {
+        window.localStorage.setItem(STORAGE_SENS_KEY, String(this.mouseSensitivity));
+      } catch {
+        // Ignore storage errors
+      }
     };
     this.hud.onPlayAgain = () => {
       if (this.onlineMode) {
@@ -283,10 +317,15 @@ export class GameEngine {
     };
 
     this.net.onShatter = (evt) => {
+      const victimGlass =
+        evt.victimId === this.net.localPlayerId
+          ? CHARACTERS[this.activeCharId].glassColor
+          : this.remotePlayers.get(evt.victimId)?.entity.config.glassColor ?? '#5efce8';
       this.shatterSystem.triggerShatter(
         new Vector3(evt.pos.x, evt.pos.y, evt.pos.z),
         evt.liquidColor,
-        new Vector3(evt.shotDir.x, evt.shotDir.y, evt.shotDir.z)
+        new Vector3(evt.shotDir.x, evt.shotDir.y, evt.shotDir.z),
+        victimGlass
       );
       if (evt.victimId === this.net.localPlayerId) {
         this.playerAlive = false;
@@ -463,9 +502,9 @@ export class GameEngine {
     this.skyDome.mesh.applyFog = false;
 
     const hemi = new HemisphericLight('VillageSkyLight', new Vector3(0.18, 1, 0.14), this.scene);
-    hemi.intensity = 0.92;
+    hemi.intensity = 1.04;
     hemi.diffuse = new Color3(1.0, 0.97, 0.90);
-    hemi.groundColor = new Color3(0.40, 0.36, 0.30);
+    hemi.groundColor = new Color3(0.48, 0.45, 0.40);
 
     this.sunLight = new DirectionalLight('VillageSun', new Vector3(-0.42, -0.78, 0.38), this.scene);
     this.sunLight.position = new Vector3(70, 120, -65);
@@ -477,6 +516,8 @@ export class GameEngine {
     const preset = GRAPHICS_PRESETS[this.graphicsQuality];
     this.shadowGenerator = new ShadowGenerator(preset.shadowMapSize, this.sunLight);
     this.shadowGenerator.usePercentageCloserFiltering = true;
+    this.shadowGenerator.bias = 0.0008;
+    this.shadowGenerator.normalBias = 0.02;
 
     this.hud.setLoadingProgress(0.18, 'Initializing Havok 3D Physics WASM...');
     const havokInstance = await HavokPhysics({
@@ -510,6 +551,9 @@ export class GameEngine {
       primarySpawn.position,
       primarySpawn.yaw
     );
+    this.controller.setMouseSensitivity(this.mouseSensitivity);
+    this.controller.onFootstep = (sprinting) => this.sound.playFootstep(sprinting);
+    this.controller.onLanded = (impactSpeed) => this.sound.playGlassLand(impactSpeed);
     const playerBody = await loadBottleModel(this.scene, character, 'Player_Bottle', this.shadowGenerator);
     this.controller.attachBodyModel(playerBody);
 
@@ -619,6 +663,25 @@ export class GameEngine {
 
         const cullDist = GRAPHICS_PRESETS[this.graphicsQuality].detailCullDistance;
         this.loadedMap?.updateLodCulling(telemetry.position, cullDist);
+
+        // Update live tactical minimap
+        const blips: MinimapBlip[] = [];
+        for (const entity of activeTargets.values()) {
+          const p = entity.getPosition();
+          blips.push({
+            x: p.x,
+            z: p.z,
+            friendly: this.playerTeam !== 'none' && entity.team === this.playerTeam,
+            alive: entity.alive,
+          });
+        }
+        this.hud.updateMinimap(
+          telemetry.position.x,
+          telemetry.position.z,
+          telemetry.yaw,
+          blips,
+          abilityState.radarRemaining > 0
+        );
 
         this.hud.updateTelemetry(this.engine.getFps(), telemetry);
         this.hud.updateAmmo(ammoState);
@@ -811,7 +874,12 @@ export class GameEngine {
       this.match.recordShatter(attackerId, 'player', isCapShot);
 
       if (this.controller) {
-        this.shatterSystem.triggerShatter(this.controller.getBasePosition(), char.liquidColor);
+        this.shatterSystem.triggerShatter(
+          this.controller.getBasePosition(),
+          char.liquidColor,
+          undefined,
+          char.glassColor
+        );
         this.controller.setFrozen(true);
       }
     } else {
@@ -874,6 +942,7 @@ export class GameEngine {
 
   public dispose(): void {
     window.removeEventListener('resize', this.handleResize);
+    this.hud.dispose();
     this.net.disconnect();
     this.clearRemotePlayers();
     this.controller?.dispose();

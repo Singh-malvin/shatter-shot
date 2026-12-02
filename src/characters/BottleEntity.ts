@@ -277,7 +277,12 @@ export class BottleEntity {
     this.alive = false;
     this.respawnTimer = DAMAGE_RULES.respawnDelaySeconds;
     this.setRenderAndHitboxEnabled(false);
-    this.shatterSystem.triggerShatter(this.model.root.position.clone(), this.config.liquidColor, shotDir);
+    this.shatterSystem.triggerShatter(
+      this.model.root.position.clone(),
+      this.config.liquidColor,
+      shotDir,
+      this.config.glassColor
+    );
   }
 
   public respawnAt(spawnPos: Vector3, yaw: number): void {

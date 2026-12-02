@@ -14,12 +14,16 @@
 - [x] **Phase 4 (Map 1 — Village Square v2 Realistic PBR Edition):**
   - Expanded **4× larger** (`~280m × 240m`, ~45–55s spawn-to-spawn bottle run) with natural forested hills, fields, and eastern river (zero box walls)
   - Full **Poly Haven CC0 PBR** textures (2K cobblestones, weathered stone, leafy grass; 1K clay roof tiles, roof slates, weathered timber planks, plaster walls, dirt, moss, bark) + `sunflowers_puresky` HDRI sky dome + sunlit distance fog
-  - Varied 2–3 storey half-timbered houses (4 with enterable ground floors & balconies), St. Cork's Church & 27m Bell Tower sniper perch, 3 river bridges, windows, shutters, flower boxes, lamp posts, shop signs, washing lines, fences, ivy, boulders & grass
+  - Varied 2–3 storey half-timbered houses (**all 20 village buildings fully enterable** with open doorways, interior tables/barrels, warm hanging jar lanterns & balconies), St. Cork's Church & 27m Bell Tower sniper perch, 3 river bridges, multi-tiered mossy trees, windows, shutters, flower boxes, lamp posts, shop signs, washing lines, fences, ivy, boulders & grass
   - **Realistic glass bottle shaders** (clearcoat reflections + refraction on High), fullscreen loading screen, frozen static matrices, distance LOD prop culling, and **Low / Medium / High** graphics presets
-- [ ] **Phase 4 (Maps 2 & 3):** **Tavern Hill** *(golden-hour sunset)* and **Harbour Docks** *(lantern-lit night)*
+- [ ] **Future Bonus Maps:** **Tavern Hill** *(golden-hour sunset)* and **Harbour Docks** *(lantern-lit night)*
 - [x] **Phase 5:** Autonomous village-navigating AI bots (`BotController`), all 3 offline-playable modes (**Bot Practice**, **Free-for-All** first to 25, **4v4 Team Deathmatch: Glass vs Plastic** colour-coded first to 25), live Match Score HUD, hold-`Tab` Scoreboard, and slow-motion final shatter climax
 - [x] **Phase 6:** Authoritative Node.js + Socket.IO multiplayer server (`/server` with 20 Hz tick, server-validated ray-vs-bottle body/cap hit detection, crack healing, TDM/FFA rooms & `/health`), smooth remote bottle interpolation (`MultiplayerClient`), in-game **Online Server** connect panel + live ping HUD, and 1-click **Render (`render.yaml`)** & **Fly.io (`server/fly.toml`, `server/Dockerfile`)** free-tier deploy configs
-- [ ] **Phase 7:** Full UI polish, minimap, Tab scoreboard, audio polish & final 60 FPS pass
+- [x] **Phase 7 (Final Polish & Physics/Visual Pass):**
+  - **All 20 village buildings enterable** with non-overlapping clean corners, warm interior ambient + ceiling jar lanterns, and zero shadow acne
+  - **Glitch-free jumping & stair climbing:** jump lockout, walkable slope-normal projection, zero idle hill sliding, and `0.45m` doorway/curb step-up assist
+  - **Ballistic gravity shots & persistent shatter aftermath:** fired shot balls arc and fall back down with floor bounces; shattered bottles leave colour-matched broken glass shards and glossy liquid puddles on the ground
+  - **UI & Audio Polish:** rotating **3D bottle preview** in Character Select, live **Village Square Minimap** (with Radar Note golden sweeps), cobblestone footsteps + glass-clink landing SFX, Master Volume/Mute & Mouse Sensitivity settings, and split Vite production chunks
 
 ---
 
@@ -77,7 +81,7 @@ See [`server/README.md`](./server/README.md) and [`render.yaml`](./render.yaml) 
 ## Asset & Sound Sources (All Original or CC0)
 
 ### Original 3D Models (Authored & Draco-Exported via Blender 5.3 MCP)
-- `public/assets/models/maps/village_square.glb` (`25.0 MB` Draco-compressed with embedded PBR maps & separate `COL_*` collision meshes)
+- `public/assets/models/maps/village_square.glb` (`26.1 MB` Draco-compressed with embedded PBR maps, all 20 enterable buildings & separate `COL_*` collision meshes)
 - `public/assets/models/characters/soda_bottle.glb` (`33 KB`), `wine_bottle.glb` (`31 KB`), `hot_sauce_bottle.glb` (`30 KB`), `milk_bottle.glb` (`29 KB`), `perfume_bottle.glb` (`30 KB`), `message_bottle.glb` (`29 KB`)
 - `public/assets/models/characters/soda_bottle_shattered.glb` (`22 KB`)
 

@@ -209,16 +209,8 @@ def detail_village():
     col_det = get_or_create_collection("07_Architectural_Detail")
     col_col = bpy.data.collections.get("06_Colliders")
 
-    # -----------------------------------------------------------------------
-    # 1. FIX ENTERABLE CORNER WALL OVERLAP (zero z-fighting!)
-    # -----------------------------------------------------------------------
-    for o in bpy.data.objects:
-        if "_GF_WallY_" in o.name:
-            o.scale.y = max(0.5, o.scale.y - 1.75)
-
-    # -----------------------------------------------------------------------
-    # 2. UPGRADE ALL GREYBOX MATERIALS TO REALISTIC CC0 POLY HAVEN PBR
-    # -----------------------------------------------------------------------
+    # 1. Corner walls are already cleanly inset in build_village_square_large_greybox.py!
+    # Also make sure foliage canopies get realistic moss/leaf PBR texture so trees blend naturally with stone & grass!
     mat_map = {
         "GB_Grass":          ("grass",      (0.86, 0.96, 0.78), 0.25, 0.85, 1.0),
         "GB_CropField":      ("grass",      (1.00, 0.84, 0.44), 0.55, 0.75, 1.0),
@@ -238,6 +230,8 @@ def detail_village():
         "GB_CrateWood":      ("timber",     (0.96, 0.84, 0.66), 0.25, 0.90, 0.95),
         "GB_Barrel":         ("timber",     (0.62, 0.42, 0.30), 0.55, 0.90, 0.95),
         "GB_TreeTrunk":      ("bark",       None,               0.0,  1.00, 1.0),
+        "GB_FoliageOak":     ("moss",       (0.45, 0.78, 0.36), 0.48, 0.70, 1.0),
+        "GB_FoliagePine":    ("moss",       (0.28, 0.56, 0.30), 0.55, 0.70, 1.0),
     }
 
     for mat_name, (slot, tint, tfac, nstr, rscale) in mat_map.items():
@@ -262,6 +256,7 @@ def detail_village():
         "GB_PlasterCream": 4.5, "GB_PlasterOchre": 4.5, "GB_PlasterSage": 4.5, "GB_PlasterRose": 4.5,
         "GB_RoofTerracotta": 3.4, "GB_RoofCork": 3.4, "GB_RoofSlate": 3.8,
         "GB_AgedTimber": 2.6, "GB_CrateWood": 2.0, "GB_Barrel": 2.0, "GB_TreeTrunk": 2.2,
+        "GB_FoliageOak": 3.0, "GB_FoliagePine": 3.0,
     }
     bpy.context.view_layer.update()
     for obj in bpy.data.objects:
@@ -275,8 +270,9 @@ def detail_village():
     # Detail accent materials
     mat_iron = make_simple_mat("Det_WroughtIron", (0.10, 0.11, 0.13), roughness=0.38, metallic=0.82)
     mat_lantern = make_simple_mat("Det_JarLantern", (1.0, 0.86, 0.48), roughness=0.18, emission=(1.0, 0.78, 0.34), emission_strength=3.8)
-    mat_win_glass = make_simple_mat("Det_WindowGlass", (0.20, 0.28, 0.36), roughness=0.10, metallic=0.25, emission=(0.95, 0.74, 0.38), emission_strength=0.45)
-    mat_stained = make_simple_mat("Det_StainedGlass", (0.28, 0.44, 0.82), roughness=0.14, emission=(0.92, 0.62, 0.22), emission_strength=0.95)
+    # Deep contrasting reflective windows & stained glass
+    mat_win_glass = make_simple_mat("Det_WindowGlass", (0.04, 0.07, 0.12), roughness=0.06, metallic=0.35, emission=(1.0, 0.72, 0.28), emission_strength=0.22)
+    mat_stained = make_simple_mat("Det_StainedGlass", (0.12, 0.22, 0.56), roughness=0.10, emission=(0.28, 0.52, 0.95), emission_strength=0.65)
     mat_shutter_g = make_simple_mat("Det_ShutterGreen", (0.18, 0.38, 0.24), roughness=0.68)
     mat_shutter_b = make_simple_mat("Det_ShutterBlue", (0.20, 0.34, 0.52), roughness=0.68)
     mat_shutter_r = make_simple_mat("Det_ShutterRed", (0.56, 0.18, 0.18), roughness=0.68)
@@ -617,18 +613,22 @@ def detail_village():
     bpy.context.scene.collection.objects.link(sun_o)
     sun_o.rotation_euler = (math.radians(40), math.radians(16), math.radians(34))
 
+    # Add cozy hanging ceiling jar lanterns inside EVERY enterable building so interiors look warm & bright!
+    for o in list(bpy.data.objects):
+        if o.name.startswith("Bld_") and o.name.endswith("_Ceiling"):
+            cx, cy, cz = o.location
+            place_inst(f"PROP_IntLantern_{o.name}", m_lantern, (cx, cy, cz - 0.65), (0, 0, 0), (1.2, 1.2, 1.2))
+
     # Keep COL_ hidden during preview renders
     if col_col:
         for o in col_col.objects:
             o.hide_render = True
             o.hide_viewport = True
 
-    # -----------------------------------------------------------------------
-    # 11. RENDER 3 PLAYER-HEIGHT SCREENSHOTS (1.4m BOTTLE EYE HEIGHT!)
-    # -----------------------------------------------------------------------
+    # Render updated River Bridge & Church shot to verify multi-tier natural trees & enterable doors!
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    scene.cycles.samples = 24
+    scene.cycles.samples = 18
     scene.cycles.use_denoising = True
     scene.render.resolution_x = 1024
     scene.render.resolution_y = 600
@@ -636,7 +636,7 @@ def detail_village():
     def render_eye_shot(filename, eye_xy, look_xy, look_z_offset=4.5, lens=28.0):
         ex, ey = eye_xy
         lx, ly = look_xy
-        ez = terrain_height(ex, ey) + 1.5  # 1.5m bottle eye height!
+        ez = terrain_height(ex, ey) + 1.55
         lz = terrain_height(lx, ly) + look_z_offset
         cd = bpy.data.cameras.new("EyeCam")
         cd.lens = lens
@@ -654,7 +654,7 @@ def detail_village():
 
     s1 = render_eye_shot("village_square_v2_eye1_market_church.png", (12.0, -14.0), (-54.0, 12.0), look_z_offset=8.0, lens=26.0)
     s2 = render_eye_shot("village_square_v2_eye2_main_street.png", (2.0, -68.0), (0.0, 4.0), look_z_offset=4.8, lens=28.0)
-    s3 = render_eye_shot("village_square_v2_eye3_river_bridge.png", (52.0, -24.0), (78.0, 10.0), look_z_offset=3.2, lens=26.0)
+    s3 = render_eye_shot("village_square_v2_eye3_river_bridge.png", (57.0, -18.0), (80.0, 8.0), look_z_offset=3.8, lens=24.0)
 
     # -----------------------------------------------------------------------
     # 12. EXPORT DRACO-COMPRESSED GLB FOR WEB (with COL_ included!)

@@ -1,14 +1,6 @@
 /**
- * Phase 5 Combat HUD, Mode Selector, Character Select, Tab Scoreboard & Match Over UI.
- *
- * Displays:
- *  - Fullscreen loading screen with live download progress
- *  - Mode selector (Bot Practice / Free-for-All 25 / Team Deathmatch: Glass vs Plastic 25)
- *  - 6-Bottle Character Select grid with crack/speed stat bars & ability descriptions
- *  - Low / Medium / High graphics selector
- *  - Top-center live Match Score banner (TDM Glass vs Plastic or FFA Leader / 25)
- *  - Hold `Tab` Scoreboard overlay (with Team Glass vs Team Plastic grouping in TDM)
- *  - Victory / Defeat Match Over overlay after slow-motion final shatter
+ * Phase 7 Polished Combat HUD, 3D Bottle Preview, Live Tactical Minimap,
+ * Mode Selector, Character Select, Audio/Sensitivity Controls & Tab Scoreboard.
  */
 
 import { CHARACTER_ORDER, CHARACTERS, CharacterConfig, CharacterId } from '../config/characters';
@@ -19,9 +11,22 @@ import { AmmoState } from '../core/WeaponSystem';
 import { HitResult } from '../characters/BottleEntity';
 import { AbilityState } from '../characters/AbilitySystem';
 import { CombatantStats, MatchSnapshot } from '../core/MatchManager';
+import { Minimap, MinimapBlip } from './Minimap';
+import { CharacterPreview } from './CharacterPreview';
+
+export interface HudInitialSettings {
+  volume: number;
+  muted: boolean;
+  sensitivity: number;
+}
 
 export class HudOverlay {
   private readonly root: HTMLElement;
+  private readonly minimap: Minimap;
+  private readonly charPreview: CharacterPreview;
+  private readonly previewNameEl: HTMLDivElement;
+  private readonly previewSubEl: HTMLDivElement;
+
   private readonly loadingOverlay: HTMLDivElement;
   private readonly loadingLabelEl: HTMLDivElement;
   private readonly loadingFillEl: HTMLDivElement;
@@ -30,6 +35,10 @@ export class HudOverlay {
   private readonly modeDescEl: HTMLDivElement;
   private readonly charGridEl: HTMLDivElement;
   private readonly gfxBtnsEl: HTMLDivElement;
+  private readonly muteBtnEl: HTMLButtonElement;
+  private readonly volSliderEl: HTMLInputElement;
+  private readonly sensSliderEl: HTMLInputElement;
+  private readonly sensValEl: HTMLSpanElement;
   private readonly netNameInput: HTMLInputElement;
   private readonly netUrlInput: HTMLInputElement;
   private readonly netConnectBtn: HTMLButtonElement;
@@ -86,23 +95,29 @@ export class HudOverlay {
   public onSelectCharacter?: (id: CharacterId) => void;
   public onSelectMode?: (modeId: GameModeId) => void;
   public onSelectGraphics?: (quality: GraphicsQuality) => void;
+  public onVolumeChange?: (volume: number) => void;
+  public onMuteToggle?: (muted: boolean) => void;
+  public onSensitivityChange?: (mult: number) => void;
   public onPlayAgain?: () => void;
   public onConnectOnline?: (serverUrl: string, playerName: string) => void;
   public onDisconnectOnline?: () => void;
 
   private onlineConnected = false;
+  private muted: boolean;
 
   constructor(
     container: HTMLElement,
     character: CharacterConfig,
     initialServerUrl: string | null,
     initialMode: GameModeId,
-    initialGraphics: GraphicsQuality
+    initialGraphics: GraphicsQuality,
+    initialSettings: HudInitialSettings
   ) {
     this.root = container;
     this.character = character;
     this.modeId = initialMode;
     this.graphicsQuality = initialGraphics;
+    this.muted = initialSettings.muted;
     this.root.innerHTML = '';
 
     const style = document.createElement('style');
@@ -123,11 +138,11 @@ export class HudOverlay {
       }
       .ss-overlay.hidden { opacity: 0; pointer-events: none; }
       .ss-card {
-        width: min(900px, 96vw);
+        width: min(1040px, 96vw);
         background: rgba(18, 26, 43, 0.96);
         border: 2px solid rgba(46, 196, 182, 0.65);
         border-radius: 20px;
-        padding: 20px 24px;
+        padding: 18px 22px;
         text-align: center;
         box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62);
       }
@@ -182,14 +197,40 @@ export class HudOverlay {
         color: #94a3b8;
         margin-bottom: 12px;
       }
+      .ss-char-stage {
+        display: flex;
+        align-items: stretch;
+        gap: 12px;
+        margin-bottom: 11px;
+      }
+      .ss-preview-box {
+        width: 196px;
+        flex-shrink: 0;
+        background: radial-gradient(circle at 50% 42%, rgba(46, 196, 182, 0.22), rgba(11, 17, 32, 0.92));
+        border: 1.5px solid rgba(94, 252, 232, 0.35);
+        border-radius: 14px;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .ss-preview-canvas {
+        width: 178px;
+        height: 198px;
+        display: block;
+      }
       .ss-char-grid {
+        flex: 1;
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 9px;
-        margin-bottom: 12px;
         text-align: left;
       }
-      @media (max-width: 720px) {
+      @media (max-width: 820px) {
+        .ss-char-stage { flex-direction: column; }
+        .ss-preview-box { width: 100%; flex-direction: row; justify-content: center; gap: 16px; }
+        .ss-preview-canvas { width: 130px; height: 140px; }
         .ss-char-grid { grid-template-columns: repeat(2, 1fr); }
       }
       .ss-char-card {
@@ -240,10 +281,46 @@ export class HudOverlay {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 8px;
-        margin-bottom: 12px;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        margin-bottom: 11px;
         font-size: 12px;
         color: #cbd5e1;
+      }
+      .ss-setting-group {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .ss-slider {
+        width: 84px;
+        accent-color: #2ec4b6;
+        cursor: pointer;
+      }
+      .ss-minimap-wrap {
+        position: fixed;
+        top: 56px;
+        left: 14px;
+        background: rgba(11, 17, 32, 0.84);
+        border: 1.5px solid rgba(94, 252, 232, 0.42);
+        border-radius: 12px;
+        padding: 5px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(4px);
+      }
+      .ss-minimap-canvas {
+        display: block;
+        width: 152px;
+        height: 152px;
+        border-radius: 8px;
+      }
+      .ss-minimap-label {
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        color: #94a3b8;
+        text-align: center;
+        margin-top: 3px;
       }
       .ss-gfx-btn {
         padding: 5px 13px;
@@ -598,6 +675,10 @@ export class HudOverlay {
         </div>
       </div>
 
+      <div class="ss-minimap-wrap" id="ss-minimap-wrap">
+        <div class="ss-minimap-label">VILLAGE SQUARE</div>
+      </div>
+
       <div class="ss-slowmo-banner" id="ss-slowmo">FINAL SHATTER!</div>
       <div class="ss-killfeed" id="ss-killfeed"></div>
 
@@ -635,6 +716,10 @@ export class HudOverlay {
       <div class="ss-toast" id="ss-toast"></div>
     `;
     this.root.appendChild(hud);
+
+    this.minimap = new Minimap();
+    const minimapWrap = hud.querySelector('#ss-minimap-wrap')!;
+    minimapWrap.prepend(this.minimap.canvas);
 
     this.matchBannerEl = hud.querySelector('#ss-match-banner')!;
     this.netHudPillEl = hud.querySelector('#ss-net-hud')!;
@@ -707,6 +792,7 @@ export class HudOverlay {
     this.matchOverOverlay.querySelector('#ss-mo-menu')!.addEventListener('click', () => {
       this.matchOverOverlay.classList.add('hidden');
       this.startOverlay.classList.remove('hidden');
+      this.charPreview.setActive(true);
     });
 
     // Start / Mode & Character Select Overlay
@@ -714,11 +800,20 @@ export class HudOverlay {
     this.startOverlay.className = 'ss-overlay';
     this.startOverlay.innerHTML = `
       <div class="ss-card">
-        <div class="ss-badge">Phase 6 · Offline Bots & Authoritative Online Multiplayer</div>
+        <div class="ss-badge">Shatter Shot · Offline Bots & Authoritative Online Multiplayer</div>
         <div class="ss-title">SHATTER SHOT</div>
         <div class="ss-mode-bar" id="ss-mode-bar"></div>
         <div class="ss-mode-desc" id="ss-mode-desc"></div>
-        <div class="ss-char-grid" id="ss-char-grid"></div>
+        <div class="ss-char-stage">
+          <div class="ss-preview-box">
+            <canvas id="ss-preview-canvas" class="ss-preview-canvas" width="178" height="198"></canvas>
+            <div>
+              <div id="ss-preview-name" style="font-size:14px;font-weight:900;color:#ffd166;">${character.name}</div>
+              <div id="ss-preview-sub" style="font-size:11px;color:#94a3b8;margin-top:2px;">${character.role} · ${character.crackLimit} Cracks</div>
+            </div>
+          </div>
+          <div class="ss-char-grid" id="ss-char-grid"></div>
+        </div>
         <div class="ss-net-bar">
           <strong style="color:#5efce8;">Online Server:</strong>
           <input id="ss-net-name" class="ss-net-input" style="width:120px;" type="text" placeholder="Your Name" value="BottleAce" maxlength="16" />
@@ -727,8 +822,19 @@ export class HudOverlay {
           <span id="ss-net-status" style="color:#94a3b8;font-size:11px;">Offline Bots Ready</span>
         </div>
         <div class="ss-gfx-row">
-          <span style="font-weight:700;color:#94a3b8;">Graphics:</span>
-          <div id="ss-gfx-btns" style="display:flex;gap:6px;"></div>
+          <div class="ss-setting-group">
+            <span style="font-weight:700;color:#94a3b8;">Graphics:</span>
+            <div id="ss-gfx-btns" style="display:flex;gap:5px;"></div>
+          </div>
+          <div class="ss-setting-group">
+            <button id="ss-mute-btn" type="button" class="ss-gfx-btn${this.muted ? '' : ' active'}">${this.muted ? 'Muted' : 'Sound On'}</button>
+            <input id="ss-vol-slider" class="ss-slider" type="range" min="0" max="100" value="${Math.round(initialSettings.volume * 100)}" title="Master Volume" />
+          </div>
+          <div class="ss-setting-group">
+            <span style="font-weight:700;color:#94a3b8;">Aim:</span>
+            <input id="ss-sens-slider" class="ss-slider" type="range" min="40" max="220" value="${Math.round(initialSettings.sensitivity * 100)}" title="Mouse Sensitivity" />
+            <span id="ss-sens-val" style="min-width:30px;color:#5efce8;font-weight:700;">${initialSettings.sensitivity.toFixed(1)}×</span>
+          </div>
         </div>
         <button class="ss-play-btn" id="ss-play-btn">Play as ${character.name}</button>
         <div class="ss-controls-inline">
@@ -764,12 +870,42 @@ export class HudOverlay {
     this.modeDescEl = this.startOverlay.querySelector('#ss-mode-desc')!;
     this.charGridEl = this.startOverlay.querySelector('#ss-char-grid')!;
     this.gfxBtnsEl = this.startOverlay.querySelector('#ss-gfx-btns')!;
+    this.muteBtnEl = this.startOverlay.querySelector('#ss-mute-btn')!;
+    this.volSliderEl = this.startOverlay.querySelector('#ss-vol-slider')!;
+    this.sensSliderEl = this.startOverlay.querySelector('#ss-sens-slider')!;
+    this.sensValEl = this.startOverlay.querySelector('#ss-sens-val')!;
+    this.previewNameEl = this.startOverlay.querySelector('#ss-preview-name')!;
+    this.previewSubEl = this.startOverlay.querySelector('#ss-preview-sub')!;
     this.netNameInput = this.startOverlay.querySelector('#ss-net-name')!;
     this.netUrlInput = this.startOverlay.querySelector('#ss-net-url')!;
     this.netConnectBtn = this.startOverlay.querySelector('#ss-net-btn')!;
     this.netStatusEl = this.startOverlay.querySelector('#ss-net-status')!;
     this.playBtnEl = this.startOverlay.querySelector('#ss-play-btn')!;
     this.playBtnEl.addEventListener('click', () => this.onPlayClick?.());
+
+    const previewCanvas = this.startOverlay.querySelector<HTMLCanvasElement>('#ss-preview-canvas')!;
+    this.charPreview = new CharacterPreview(previewCanvas, character);
+
+    this.muteBtnEl.addEventListener('click', () => {
+      this.muted = !this.muted;
+      this.muteBtnEl.textContent = this.muted ? 'Muted' : 'Sound On';
+      this.muteBtnEl.classList.toggle('active', !this.muted);
+      this.onMuteToggle?.(this.muted);
+    });
+    this.volSliderEl.addEventListener('input', () => {
+      const vol = Number(this.volSliderEl.value) / 100;
+      if (vol > 0 && this.muted) {
+        this.muted = false;
+        this.muteBtnEl.textContent = 'Sound On';
+        this.muteBtnEl.classList.add('active');
+      }
+      this.onVolumeChange?.(vol);
+    });
+    this.sensSliderEl.addEventListener('input', () => {
+      const mult = Number(this.sensSliderEl.value) / 100;
+      this.sensValEl.textContent = `${mult.toFixed(1)}×`;
+      this.onSensitivityChange?.(mult);
+    });
 
     this.netConnectBtn.addEventListener('click', () => {
       if (this.onlineConnected) {
@@ -892,6 +1028,9 @@ export class HudOverlay {
   public setCharacter(character: CharacterConfig): void {
     this.character = character;
     this.charNameEl.textContent = character.name;
+    this.previewNameEl.textContent = character.name;
+    this.previewSubEl.textContent = `${character.role} · ${character.crackLimit} Cracks`;
+    void this.charPreview.setCharacter(character);
     this.bottleGlassPathEl.setAttribute('fill', character.glassColor);
     this.bottleLiquidPathEl.setAttribute('fill', character.liquidColor);
     this.abilityNameEl.textContent = character.ability.name;
@@ -904,8 +1043,10 @@ export class HudOverlay {
   public setPointerLocked(locked: boolean): void {
     if (locked) {
       this.startOverlay.classList.add('hidden');
+      this.charPreview.setActive(false);
     } else if (this.matchOverOverlay.classList.contains('hidden')) {
       this.startOverlay.classList.remove('hidden');
+      this.charPreview.setActive(true);
     }
   }
 
@@ -918,6 +1059,7 @@ export class HudOverlay {
     this.matchOverSubEl.textContent = snapshot.winnerSubtitle;
     this.matchOverTableEl.innerHTML = this.buildScoreboardTableHtml(snapshot);
     this.startOverlay.classList.add('hidden');
+    this.charPreview.setActive(false);
     this.matchOverOverlay.classList.remove('hidden');
   }
 
@@ -1118,5 +1260,19 @@ export class HudOverlay {
     this.fpsValueEl.textContent = Math.round(fps).toString();
     this.speedValueEl.textContent = telemetry.speed.toFixed(1);
     this.viewModeEl.textContent = telemetry.thirdPerson ? '3rd Person (V)' : '1st Person (V)';
+  }
+
+  public updateMinimap(
+    playerX: number,
+    playerZ: number,
+    playerYaw: number,
+    blips: MinimapBlip[],
+    radarActive: boolean
+  ): void {
+    this.minimap.update(playerX, playerZ, playerYaw, blips, radarActive);
+  }
+
+  public dispose(): void {
+    this.charPreview.dispose();
   }
 }

@@ -303,7 +303,7 @@ def build_village_greybox():
         half_w = 10.5
         prev = None
         for i in range(steps + 1):
-            y = -180.0 + (360.0 * i / steps)
+            y = -155.0 + (310.0 * i / steps)
             cx = river_center_x(y)
             vL = bm.verts.new((cx - half_w, y, -1.25))
             vR = bm.verts.new((cx + half_w, y, -1.25))
@@ -583,66 +583,102 @@ def build_village_greybox():
         o.data.materials.append(roof_mat)
         link_obj(o, col_bld)
 
-    def add_townhouse(name, cx, cy, sx, sy, storeys, wall_mat, roof_mat, roof_style="gable", rot_z=0.0, enterable=False, balcony_side=None):
-        """Varied 2- to 3-storey bottle-scale village townhouse (optional enterable ground floor & accessible balcony)."""
-        z0 = terrain_height(cx, cy) - 0.35
-        floor_h = 4.6
+    def add_townhouse(name, cx, cy, sx, sy, storeys, wall_mat, roof_mat, roof_style="gable", rot_z=0.0, enterable=True, balcony_side=None):
+        """Varied 2- to 3-storey bottle-scale townhouse. EVERY building is enterable with wide doors, clean corners, and hillside skirt!"""
+        # Sample highest corner around footprint so the interior floor never clips under sloping grass
+        sample_pts = [
+            (cx, cy),
+            (cx - sx * 0.45, cy - sy * 0.45),
+            (cx + sx * 0.45, cy - sy * 0.45),
+            (cx - sx * 0.45, cy + sy * 0.45),
+            (cx + sx * 0.45, cy + sy * 0.45),
+        ]
+        z_floor = max(terrain_height(px, py) for px, py in sample_pts) + 0.15
+        z0 = z_floor
+        floor_h = 4.8
         total_h = storeys * floor_h
 
+        cos_r, sin_r = math.cos(rot_z), math.sin(rot_z)
+        def to_w(lx, ly, lz):
+            return (cx + lx * cos_r - ly * sin_r, cy + lx * sin_r + ly * cos_r, lz)
+
         if enterable:
-            # Ground floor with wide pass-through portals on BOTH +X/-X (or +Y/-Y) so players can flank indoors!
             gf_h = floor_h
             t = 0.85
-            # Solid floor slab
-            make_box(f"{name}_Floor", (cx, cy, z0 + 0.25), (sx, sy, 0.6), mat_cobble, col_bld, rot=(0, 0, rot_z))
-            # 4 corner wall piers leaving wide 4.2m doors on ALL 4 sides (or front/back/side!)
-            pw = max(1.8, (sx - 4.4) * 0.5)
-            pl = max(1.8, (sy - 4.4) * 0.5)
+            # Deep stone foundation plinth extending 2.6m down into any hillside slope (no floating corners!)
+            make_box(f"{name}_Floor", to_w(0, 0, z0 - 1.25), (sx + 0.4, sy + 0.4, 2.5), mat_cobble, col_bld, rot=(0, 0, rot_z))
+            # Smooth wide entry ramps on all 4 doorways so walking into any building on a hill is seamless!
+            for lx, ly, rw, ryaw in [
+                (0.0, -sy * 0.5 - 1.5, 4.4, 0.0),
+                (0.0,  sy * 0.5 + 1.5, 4.4, math.pi),
+                (-sx * 0.5 - 1.5, 0.0, 4.4, -math.pi * 0.5),
+                ( sx * 0.5 + 1.5, 0.0, 4.4,  math.pi * 0.5),
+            ]:
+                wx, wy, _ = to_w(lx, ly, z0)
+                z_out = terrain_height(wx, wy) - 0.15
+                rise = max(0.28, z0 - z_out)
+                make_ramp(f"{name}_Step_{lx:.0f}_{ly:.0f}", wx, wy, z_out, rw, 3.2, rise, rot_z + ryaw, mat_stone, col_bld)
+
+            # 4 perimeter walls with wide 4.2m doors on ALL 4 sides & clean non-overlapping corners (zero z-fighting!)
+            door_w = min(4.2, min(sx, sy) * 0.36)
+            pw = max(1.4, (sx - door_w) * 0.5)
+            pl = max(1.4, (sy - door_w) * 0.5 - t)
             for sx_dir in (-1, 1):
                 for sy_dir in (-1, 1):
-                    px = cx + sx_dir * (sx * 0.5 - pw * 0.5)
-                    py = cy + sy_dir * (sy * 0.5 - t * 0.5)
-                    make_box(f"{name}_GF_WallX_{sx_dir}_{sy_dir}", (px, py, z0 + gf_h * 0.5), (pw, t, gf_h), mat_stone, col_bld)
-                    px2 = cx + sx_dir * (sx * 0.5 - t * 0.5)
-                    py2 = cy + sy_dir * (sy * 0.5 - pl * 0.5)
-                    make_box(f"{name}_GF_WallY_{sx_dir}_{sy_dir}", (px2, py2, z0 + gf_h * 0.5), (t, pl, gf_h), mat_stone, col_bld)
-            # Upper storeys solid block (slight timber overhang!)
-            upper_h = total_h - gf_h
-            make_box(f"{name}_Upper", (cx, cy, z0 + gf_h + upper_h * 0.5), (sx + 0.6, sy + 0.6, upper_h), wall_mat, col_bld)
+                    # North/South wall segments run full corner width
+                    lx1 = sx_dir * (sx * 0.5 - pw * 0.5)
+                    ly1 = sy_dir * (sy * 0.5 - t * 0.5)
+                    make_box(f"{name}_GF_WallX_{sx_dir}_{sy_dir}", to_w(lx1, ly1, z0 + gf_h * 0.5), (pw, t, gf_h), mat_stone, col_bld, rot=(0, 0, rot_z))
+                    # East/West wall segments cleanly inset by `t` so corners NEVER overlap!
+                    lx2 = sx_dir * (sx * 0.5 - t * 0.5)
+                    ly2 = sy_dir * (sy * 0.5 - t - pl * 0.5)
+                    if pl > 0.35:
+                        make_box(f"{name}_GF_WallY_{sx_dir}_{sy_dir}", to_w(lx2, ly2, z0 + gf_h * 0.5), (t, pl, gf_h), mat_stone, col_bld, rot=(0, 0, rot_z))
+            # Interior ceiling slab + cozy wooden interior props (crate & barrel inside!)
+            make_box(f"{name}_Ceiling", to_w(0, 0, z0 + gf_h - 0.15), (sx - 0.4, sy - 0.4, 0.35), mat_timber, col_bld, rot=(0, 0, rot_z))
+            make_box(f"{name}_IntTable", to_w(sx * 0.18, sy * 0.16, z0 + 0.65), (2.2, 1.3, 1.3), mat_wood_light, col_cov, rot=(0, 0, rot_z))
+            make_cyl(f"{name}_IntBarrel", to_w(-sx * 0.24, -sy * 0.20, z0 + 0.72), 0.56, 1.44, mat_barrel, col_cov, verts=10)
+
+            # Upper storeys above the enterable ground floor
+            upper_h = max(4.2, total_h - gf_h)
+            make_box(f"{name}_Upper", to_w(0, 0, z0 + gf_h + upper_h * 0.5), (sx + 0.5, sy + 0.5, upper_h), wall_mat, col_bld, rot=(0, 0, rot_z))
         else:
-            # Stone foundation + taller plaster upper storeys
-            make_box(f"{name}_Base", (cx, cy, z0 + 2.2), (sx, sy, 4.4), mat_stone, col_bld, rot=(0, 0, rot_z))
+            make_box(f"{name}_Base", to_w(0, 0, z0 + 2.2), (sx, sy, 4.4), mat_stone, col_bld, rot=(0, 0, rot_z))
             upper_h = max(4.2, total_h - 4.4)
-            make_box(f"{name}_Upper", (cx, cy, z0 + 4.4 + upper_h * 0.5), (sx + 0.45, sy + 0.45, upper_h), wall_mat, col_bld, rot=(0, 0, rot_z))
+            make_box(f"{name}_Upper", to_w(0, 0, z0 + 4.4 + upper_h * 0.5), (sx + 0.45, sy + 0.45, upper_h), wall_mat, col_bld, rot=(0, 0, rot_z))
 
         # Roof + chunky chimney
         roof_h = 3.6 + storeys * 0.55
         add_roof(f"{name}_Roof", cx, cy, z0 + total_h, sx + 0.5, sy + 0.5, roof_h, roof_style, roof_mat, rot_z)
-        make_box(f"{name}_Chimney", (cx + sx * 0.22, cy - sy * 0.18, z0 + total_h + roof_h * 0.65), (1.4, 1.4, 3.2), mat_stone_dark, col_bld, collider=False)
+        make_box(f"{name}_Chimney", to_w(sx * 0.22, -sy * 0.18, z0 + total_h + roof_h * 0.65), (1.4, 1.4, 3.2), mat_stone_dark, col_bld, rot=(0, 0, rot_z), collider=False)
 
-        # Optional playable 2nd-storey wooden balcony + exterior ramp staircase!
+        # Optional playable 2nd-storey wooden balcony + gentle, lip-free ramp staircase!
         if balcony_side in ("E", "W", "N", "S"):
             bz = z0 + floor_h + 0.1
             if balcony_side == "E":
                 bx, by = cx + sx * 0.5 + 1.8, cy
                 make_box(f"{name}_Balcony", (bx, by, bz), (3.4, sy * 0.82, 0.45), mat_timber, col_bld)
                 make_box(f"{name}_BalcRail", (bx + 1.5, by, bz + 0.7), (0.3, sy * 0.78, 1.1), mat_timber, col_bld)
-                make_ramp(f"{name}_Stair", bx, by - sy * 0.45 - 4.5, z0 + 0.3, 2.8, 9.0, floor_h - 0.2, 0.0, mat_timber, col_bld)
+                sz_foot = terrain_height(bx, by - sy * 0.41 - 11.0) - 0.25
+                make_ramp(f"{name}_Stair", bx, by - sy * 0.41 - 5.5, sz_foot, 3.0, 11.2, (bz + 0.22) - sz_foot, 0.0, mat_timber, col_bld)
             elif balcony_side == "W":
                 bx, by = cx - sx * 0.5 - 1.8, cy
                 make_box(f"{name}_Balcony", (bx, by, bz), (3.4, sy * 0.82, 0.45), mat_timber, col_bld)
                 make_box(f"{name}_BalcRail", (bx - 1.5, by, bz + 0.7), (0.3, sy * 0.78, 1.1), mat_timber, col_bld)
-                make_ramp(f"{name}_Stair", bx, by + sy * 0.45 + 4.5, z0 + 0.3, 2.8, 9.0, floor_h - 0.2, math.pi, mat_timber, col_bld)
+                sz_foot = terrain_height(bx, by + sy * 0.41 + 11.0) - 0.25
+                make_ramp(f"{name}_Stair", bx, by + sy * 0.41 + 5.5, sz_foot, 3.0, 11.2, (bz + 0.22) - sz_foot, math.pi, mat_timber, col_bld)
             elif balcony_side == "N":
                 bx, by = cx, cy + sy * 0.5 + 1.8
                 make_box(f"{name}_Balcony", (bx, by, bz), (sx * 0.82, 3.4, 0.45), mat_timber, col_bld)
                 make_box(f"{name}_BalcRail", (bx, by + 1.5, bz + 0.7), (sx * 0.78, 0.3, 1.1), mat_timber, col_bld)
-                make_ramp(f"{name}_Stair", bx + sx * 0.45 + 4.5, by, z0 + 0.3, 2.8, 9.0, floor_h - 0.2, math.pi * 0.5, mat_timber, col_bld)
+                sz_foot = terrain_height(bx + sx * 0.41 + 11.0, by) - 0.25
+                make_ramp(f"{name}_Stair", bx + sx * 0.41 + 5.5, by, sz_foot, 3.0, 11.2, (bz + 0.22) - sz_foot, math.pi * 0.5, mat_timber, col_bld)
             elif balcony_side == "S":
                 bx, by = cx, cy - sy * 0.5 - 1.8
                 make_box(f"{name}_Balcony", (bx, by, bz), (sx * 0.82, 3.4, 0.45), mat_timber, col_bld)
                 make_box(f"{name}_BalcRail", (bx, by - 1.5, bz + 0.7), (sx * 0.78, 0.3, 1.1), mat_timber, col_bld)
-                make_ramp(f"{name}_Stair", bx - sx * 0.45 - 4.5, by, z0 + 0.3, 2.8, 9.0, floor_h - 0.2, -math.pi * 0.5, mat_timber, col_bld)
+                sz_foot = terrain_height(bx - sx * 0.41 - 11.0, by) - 0.25
+                make_ramp(f"{name}_Stair", bx - sx * 0.41 - 5.5, by, sz_foot, 3.0, 11.2, (bz + 0.22) - sz_foot, -math.pi * 0.5, mat_timber, col_bld)
 
     # 4 CORE MARKET-RING BUILDINGS (ENTERABLE GROUND FLOORS + BALCONIES!)
     add_townhouse("Bld_SW_Bakery",     -34, -40, 15, 18, 2, mat_plaster_2, mat_roof_terra, "hip",   enterable=True, balcony_side="E")
@@ -770,27 +806,32 @@ def build_village_greybox():
 
     def add_tree(idx, x, y, scale=1.0, pine=False):
         z = terrain_height(x, y)
-        trunk_h = (4.2 if pine else 3.6) * scale
-        make_cyl(f"TreeTrunk_{idx}", (x, y, z + trunk_h * 0.5), 0.48 * scale, trunk_h, mat_trunk, col_nat, verts=7, collider=True)
+        trunk_h = (4.2 if pine else 3.8) * scale
+        make_cyl(f"TreeTrunk_{idx}", (x, y, z + trunk_h * 0.5 - 0.4), 0.46 * scale, trunk_h + 0.8, mat_trunk, col_nat, verts=7, collider=True)
         if pine:
+            # Multi-tiered realistic spruce/pine crown (3 overlapping bough cones!)
             mesh = bpy.data.meshes.new(f"Mesh_Pine_{idx}")
             bm = bmesh.new()
-            bmesh.ops.create_cone(bm, cap_ends=True, segments=7, radius1=3.2 * scale, radius2=0.2, depth=8.5 * scale)
+            for tier, (r1, h, dz) in enumerate([(3.1, 4.4, 0.0), (2.4, 3.8, 2.4), (1.6, 3.2, 4.6)]):
+                ret = bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=r1 * scale, radius2=0.18 * scale, depth=h * scale)
+                bmesh.ops.translate(bm, verts=ret["verts"], vec=(0, 0, dz * scale))
             bm.to_mesh(mesh)
             bm.free()
             o = bpy.data.objects.new(f"TreeCanopy_{idx}", mesh)
-            o.location = (x, y, z + trunk_h + 3.2 * scale)
+            o.location = (x, y, z + trunk_h + 0.8 * scale)
             o.data.materials.append(mat_foliage_2)
             link_obj(o, col_nat)
         else:
+            # Organic multi-cluster oak foliage canopy (4 overlapping leafy lobes!)
             mesh = bpy.data.meshes.new(f"Mesh_Oak_{idx}")
             bm = bmesh.new()
-            bmesh.ops.create_icosphere(bm, subdivisions=2, radius=3.4 * scale)
+            for (ox, oy, oz, rad) in [(0, 0, 1.2, 2.7), (1.4, 0.6, 0.4, 2.0), (-1.3, 0.8, 0.5, 2.1), (0.2, -1.4, 0.3, 2.0)]:
+                ret = bmesh.ops.create_icosphere(bm, subdivisions=2, radius=rad * scale)
+                bmesh.ops.translate(bm, verts=ret["verts"], vec=(ox * scale, oy * scale, oz * scale))
             bm.to_mesh(mesh)
             bm.free()
             o = bpy.data.objects.new(f"TreeCanopy_{idx}", mesh)
-            o.location = (x, y, z + trunk_h + 2.2 * scale)
-            o.scale = (1.15, 1.05, 0.88)
+            o.location = (x, y, z + trunk_h + 1.0 * scale)
             o.data.materials.append(mat_foliage_1)
             link_obj(o, col_nat)
 

@@ -145,7 +145,7 @@ export class WeaponSystem {
       const endPt = wallPick?.hit && wallPick.pickedPoint
         ? wallPick.pickedPoint.clone()
         : rayOrigin.add(baseDir.scale(this.config.range));
-      this.shatterSystem.spawnBubbleTracer(muzzlePos, endPt, this.config.liquidColor);
+      this.shatterSystem.spawnBubbleTracer(muzzlePos, endPt, this.config.liquidColor, this.config.isHeavyWeapon);
       this.onOnlineFireRay(rayOrigin, baseDir, clipDist);
       if (this.ammo <= 0) this.startReload();
       return;
@@ -176,7 +176,7 @@ export class WeaponSystem {
         ? pick.pickedPoint.clone()
         : rayOrigin.add(dir.scale(this.config.range));
 
-      this.shatterSystem.spawnBubbleTracer(muzzlePos, hitPoint, this.config.liquidColor);
+      this.shatterSystem.spawnBubbleTracer(muzzlePos, hitPoint, this.config.liquidColor, this.config.isHeavyWeapon);
 
       if (p === 0 && this.config.splashRadius) {
         splashImpactPoint = hitPoint;
