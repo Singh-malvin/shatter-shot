@@ -153,6 +153,10 @@ export class FirstPersonController {
     return new Vector3(p.x, p.y - this.capsuleHeight * 0.5, p.z);
   }
 
+  public getYaw(): number {
+    return this.yaw;
+  }
+
   public teleport(pos: Vector3, yaw: number): void {
     const safePos = pos.clone();
     safePos.y = Math.max(safePos.y, this.capsuleHeight * 0.5 + 0.1);

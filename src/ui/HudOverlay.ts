@@ -30,6 +30,11 @@ export class HudOverlay {
   private readonly modeDescEl: HTMLDivElement;
   private readonly charGridEl: HTMLDivElement;
   private readonly gfxBtnsEl: HTMLDivElement;
+  private readonly netNameInput: HTMLInputElement;
+  private readonly netUrlInput: HTMLInputElement;
+  private readonly netConnectBtn: HTMLButtonElement;
+  private readonly netStatusEl: HTMLSpanElement;
+  private readonly netHudPillEl: HTMLSpanElement;
   private readonly playBtnEl: HTMLButtonElement;
 
   private readonly respawnOverlay: HTMLDivElement;
@@ -82,11 +87,15 @@ export class HudOverlay {
   public onSelectMode?: (modeId: GameModeId) => void;
   public onSelectGraphics?: (quality: GraphicsQuality) => void;
   public onPlayAgain?: () => void;
+  public onConnectOnline?: (serverUrl: string, playerName: string) => void;
+  public onDisconnectOnline?: () => void;
+
+  private onlineConnected = false;
 
   constructor(
     container: HTMLElement,
     character: CharacterConfig,
-    offlineOnly: boolean,
+    initialServerUrl: string | null,
     initialMode: GameModeId,
     initialGraphics: GraphicsQuality
   ) {
@@ -247,6 +256,40 @@ export class HudOverlay {
         cursor: pointer;
       }
       .ss-gfx-btn.active { background: #2ec4b6; color: #07131f; border-color: #5efce8; }
+      .ss-net-bar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        background: rgba(12, 18, 32, 0.72);
+        border: 1px solid rgba(94, 252, 232, 0.25);
+        border-radius: 12px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        font-size: 12px;
+      }
+      .ss-net-input {
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 7px;
+        padding: 5px 9px;
+        color: #f8fafc;
+        font-size: 12px;
+        outline: none;
+      }
+      .ss-net-input:focus { border-color: #5efce8; }
+      .ss-net-btn {
+        padding: 6px 13px;
+        border-radius: 8px;
+        border: none;
+        background: #38bdf8;
+        color: #07131f;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .ss-net-btn.disconnect { background: #ef4444; color: #fff; }
       .ss-play-btn {
         width: min(380px, 100%);
         padding: 12px 22px;
@@ -547,7 +590,7 @@ export class HudOverlay {
 
       <div class="ss-topbar">
         <div class="ss-pill">
-          <strong>SHATTER SHOT</strong> · Village Square · Hold <strong>Tab</strong> Scoreboard · ${offlineOnly ? 'Offline Bots' : 'Online'}
+          <strong>SHATTER SHOT</strong> · Village Square · Hold <strong>Tab</strong> · <span id="ss-net-hud" style="color:#5efce8;">Offline Bots</span>
         </div>
         <div class="ss-match-banner" id="ss-match-banner">Bot Practice</div>
         <div class="ss-pill">
@@ -594,6 +637,7 @@ export class HudOverlay {
     this.root.appendChild(hud);
 
     this.matchBannerEl = hud.querySelector('#ss-match-banner')!;
+    this.netHudPillEl = hud.querySelector('#ss-net-hud')!;
     this.slowMoBannerEl = hud.querySelector('#ss-slowmo')!;
     this.fpsValueEl = hud.querySelector('#ss-fps')!;
     this.speedValueEl = hud.querySelector('#ss-speed')!;
@@ -670,11 +714,18 @@ export class HudOverlay {
     this.startOverlay.className = 'ss-overlay';
     this.startOverlay.innerHTML = `
       <div class="ss-card">
-        <div class="ss-badge">Phase 5 · AI Bots, Free-for-All & Team Deathmatch</div>
+        <div class="ss-badge">Phase 6 · Offline Bots & Authoritative Online Multiplayer</div>
         <div class="ss-title">SHATTER SHOT</div>
         <div class="ss-mode-bar" id="ss-mode-bar"></div>
         <div class="ss-mode-desc" id="ss-mode-desc"></div>
         <div class="ss-char-grid" id="ss-char-grid"></div>
+        <div class="ss-net-bar">
+          <strong style="color:#5efce8;">Online Server:</strong>
+          <input id="ss-net-name" class="ss-net-input" style="width:120px;" type="text" placeholder="Your Name" value="BottleAce" maxlength="16" />
+          <input id="ss-net-url" class="ss-net-input" style="width:230px;" type="text" placeholder="http://localhost:2567 or Render URL" value="${initialServerUrl ?? ''}" />
+          <button id="ss-net-btn" type="button" class="ss-net-btn">Connect Online</button>
+          <span id="ss-net-status" style="color:#94a3b8;font-size:11px;">Offline Bots Ready</span>
+        </div>
         <div class="ss-gfx-row">
           <span style="font-weight:700;color:#94a3b8;">Graphics:</span>
           <div id="ss-gfx-btns" style="display:flex;gap:6px;"></div>
@@ -713,13 +764,44 @@ export class HudOverlay {
     this.modeDescEl = this.startOverlay.querySelector('#ss-mode-desc')!;
     this.charGridEl = this.startOverlay.querySelector('#ss-char-grid')!;
     this.gfxBtnsEl = this.startOverlay.querySelector('#ss-gfx-btns')!;
+    this.netNameInput = this.startOverlay.querySelector('#ss-net-name')!;
+    this.netUrlInput = this.startOverlay.querySelector('#ss-net-url')!;
+    this.netConnectBtn = this.startOverlay.querySelector('#ss-net-btn')!;
+    this.netStatusEl = this.startOverlay.querySelector('#ss-net-status')!;
     this.playBtnEl = this.startOverlay.querySelector('#ss-play-btn')!;
     this.playBtnEl.addEventListener('click', () => this.onPlayClick?.());
+
+    this.netConnectBtn.addEventListener('click', () => {
+      if (this.onlineConnected) {
+        this.onDisconnectOnline?.();
+      } else {
+        const url = this.netUrlInput.value.trim();
+        const name = this.netNameInput.value.trim() || 'BottleAce';
+        if (!url) {
+          this.setOnlineStatus(false, 'Enter server URL first (e.g. http://localhost:2567)');
+          return;
+        }
+        this.setOnlineStatus(false, 'Connecting...');
+        this.onConnectOnline?.(url, name);
+      }
+    });
 
     this.renderModeBar();
     this.renderCharacterGrid();
     this.renderGraphicsButtons();
     this.updatePlayerCracks(0, false);
+  }
+
+  public setOnlineStatus(connected: boolean, statusText: string, pingMs?: number): void {
+    this.onlineConnected = connected;
+    this.netStatusEl.textContent = statusText;
+    this.netStatusEl.style.color = connected ? '#4ade80' : '#ffd166';
+    this.netConnectBtn.textContent = connected ? 'Disconnect' : 'Connect Online';
+    this.netConnectBtn.classList.toggle('disconnect', connected);
+    this.netHudPillEl.textContent = connected
+      ? `Online${pingMs ? ` · ${pingMs} ms` : ''}`
+      : 'Offline Bots';
+    this.netHudPillEl.style.color = connected ? '#4ade80' : '#5efce8';
   }
 
   private renderModeBar(): void {

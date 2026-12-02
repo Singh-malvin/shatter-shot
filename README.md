@@ -18,7 +18,7 @@
   - **Realistic glass bottle shaders** (clearcoat reflections + refraction on High), fullscreen loading screen, frozen static matrices, distance LOD prop culling, and **Low / Medium / High** graphics presets
 - [ ] **Phase 4 (Maps 2 & 3):** **Tavern Hill** *(golden-hour sunset)* and **Harbour Docks** *(lantern-lit night)*
 - [x] **Phase 5:** Autonomous village-navigating AI bots (`BotController`), all 3 offline-playable modes (**Bot Practice**, **Free-for-All** first to 25, **4v4 Team Deathmatch: Glass vs Plastic** colour-coded first to 25), live Match Score HUD, hold-`Tab` Scoreboard, and slow-motion final shatter climax
-- [ ] **Phase 6:** Authoritative Colyseus multiplayer server & Render/Fly.io deployment
+- [x] **Phase 6:** Authoritative Node.js + Socket.IO multiplayer server (`/server` with 20 Hz tick, server-validated ray-vs-bottle body/cap hit detection, crack healing, TDM/FFA rooms & `/health`), smooth remote bottle interpolation (`MultiplayerClient`), in-game **Online Server** connect panel + live ping HUD, and 1-click **Render (`render.yaml`)** & **Fly.io (`server/fly.toml`, `server/Dockerfile`)** free-tier deploy configs
 - [ ] **Phase 7:** Full UI polish, minimap, Tab scoreboard, audio polish & final 60 FPS pass
 
 ---
@@ -60,9 +60,17 @@ npm run build
 npm run preview
 ```
 
-### Multiplayer Server *(Scaffolded — full logic in Phase 6)*
+### Multiplayer Server (Authoritative Node.js + Socket.IO)
 
-See [`server/README.md`](./server/README.md) for local run and Render / Fly.io deployment instructions.
+```bash
+cd server
+npm install
+npm run dev
+```
+
+Verify with `curl http://localhost:2567/health`, then paste `http://localhost:2567` into the in-game **Online Server** bar (or set `VITE_SERVER_URL` / `?server=http://localhost:2567`).
+
+See [`server/README.md`](./server/README.md) and [`render.yaml`](./render.yaml) for 1-click free deployment on **Render** or **Fly.io**.
 
 ---
 

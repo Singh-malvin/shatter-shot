@@ -218,6 +218,18 @@ export class BottleEntity {
     this.nameplateMesh.isVisible = this.alive && visible;
   }
 
+  /** Syncs crack visual overlay & alive visibility from server-authoritative snapshots. */
+  public syncAuthoritativeState(cracks: number, alive: boolean): void {
+    const changed = this.cracks !== cracks || this.alive !== alive;
+    this.cracks = cracks;
+    this.alive = alive;
+    if (changed) {
+      this.setRenderAndHitboxEnabled(alive);
+      this.syncCrackVisuals();
+      this.redrawNameplate();
+    }
+  }
+
   /** Apply crack damage according to Shatter Shot damage rules. */
   public applyHit(
     baseCracks: number,

@@ -39,6 +39,8 @@ export class WeaponSystem {
 
   public onHit?: (result: HitResult) => void;
   public onFired?: (recoilStrength: number) => void;
+  /** Optional hook when connected to an authoritative multiplayer server. */
+  public onOnlineFireRay?: (origin: Vector3, dir: Vector3, maxDistance: number) => void;
 
   constructor(
     scene: Scene,
@@ -133,6 +135,21 @@ export class WeaponSystem {
     const rayOrigin = this.camera.globalPosition.clone();
     const baseDir = this.camera.getForwardRay(this.config.range).direction.normalize();
     const muzzlePos = this.viewModel.getMuzzleWorldPosition();
+
+    // If connected to an authoritative multiplayer server, compute world wall clip distance
+    // and let the server perform authoritative ray-vs-bottle hit validation!
+    if (this.onOnlineFireRay) {
+      const worldRay = new Ray(rayOrigin, baseDir, this.config.range);
+      const wallPick = this.scene.pickWithRay(worldRay, (m) => Boolean(m.isPickable && m.metadata?.isCollider));
+      const clipDist = wallPick?.hit ? wallPick.distance : this.config.range;
+      const endPt = wallPick?.hit && wallPick.pickedPoint
+        ? wallPick.pickedPoint.clone()
+        : rayOrigin.add(baseDir.scale(this.config.range));
+      this.shatterSystem.spawnBubbleTracer(muzzlePos, endPt, this.config.liquidColor);
+      this.onOnlineFireRay(rayOrigin, baseDir, clipDist);
+      if (this.ammo <= 0) this.startReload();
+      return;
+    }
 
     // Track per-bottle best hit across shotgun pellets so a single shotgun blast applies
     // clean deterministic damage (2 cracks close-range, 1 crack mid-range, +1 cap bonus)
